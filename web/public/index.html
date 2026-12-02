@@ -1,0 +1,248 @@
+<title>SF Bay Seafloor</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical instrument for reading the Bay
+   IDEA a nautical chart turned into a live 3D model: soundings, tide clock, current set
+   PICTURE the full-screen 3D seafloor with animated tidal currents and modeled swell
+   COLOUR deep chart navy ground, sounding blues, one hot signal pink for the clock and markers
+   TYPE Space Grotesk for titles and figures + Inter for text
+   LAYOUT canvas fills the screen; title top-left, control panel right on laptop, bottom sheet on phone */
+:root{color-scheme:dark;--bg:#06141f;--ink:#e8f1f5;--dim:#9db3c0;--panel:rgba(6,20,31,.86);--line:rgba(157,179,192,.25);--pink:#ff2e7e;--flood:#4fd1c5;--ebb:#ffb347}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;display:block;width:100%;height:100%}
+.head{position:fixed;top:calc(env(safe-area-inset-top,0px) + 14px);left:max(16px,env(safe-area-inset-left,0px));max-width:min(520px,60vw);pointer-events:none}
+h1{font:600 clamp(22px,3vw,34px)/1.05 'Space Grotesk',sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.sub{color:var(--dim);font-size:13px;margin:0}
+.head h1,.head .sub{text-shadow:0 1px 3px #000,0 0 10px rgba(0,0,0,.7)}
+.head .sub{color:#d6e4ec}
+.panel{position:fixed;top:calc(env(safe-area-inset-top,0px) + 14px);right:max(16px,env(safe-area-inset-right,0px));width:330px;max-height:calc(100% - 28px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;backdrop-filter:blur(6px)}
+.panel h2{font:600 15px 'Space Grotesk',sans-serif;margin:14px 0 8px}
+.panel h2:first-child{margin-top:0}
+.clock{font:600 22px 'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums}
+.flow{font-size:13px;color:var(--dim);margin-top:2px}
+.flow b{font-weight:600}
+.row{display:flex;align-items:center;gap:10px;margin:8px 0}
+.row label{flex:1}
+button{font:500 13px Inter,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;padding:8px 12px;cursor:pointer;min-height:36px}
+button:hover{border-color:var(--dim)}
+button.on{background:var(--pink);border-color:var(--pink);color:#fff}
+input[type=range]{width:100%;accent-color:var(--pink);height:28px}
+select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233;border:1px solid var(--line);border-radius:6px;padding:8px}
+.chk{display:flex;gap:8px;align-items:center;margin:6px 0;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--pink)}
+#spark{width:100%;height:64px;display:block}
+.legend{display:flex;height:10px;border-radius:3px;overflow:hidden;margin-top:6px}
+.legend span{flex:1}
+.ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
+.note{font-size:12px;color:var(--dim);margin:10px 0 0}
+.lbl{position:fixed;left:0;top:0;transform:translate(-50%,-100%);font:500 12px Inter,sans-serif;color:var(--ink);white-space:nowrap;pointer-events:none;text-shadow:0 0 4px #000,0 0 2px #000;padding-bottom:6px}
+.lbl.spot::after{content:'';position:absolute;left:50%;bottom:0;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:var(--pink);box-shadow:0 0 0 2px #fff}
+.lbl.feat{color:var(--dim);font-style:italic;padding-bottom:0}
+#load{position:fixed;inset:0;display:grid;place-items:center;font:500 15px Inter,sans-serif;color:var(--dim);background:var(--bg)}
+@media(max-width:700px){
+.head{max-width:calc(100% - 32px)}
+.panel{top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);left:max(10px,env(safe-area-inset-left,0px));right:max(10px,env(safe-area-inset-right,0px));width:auto;max-height:42%}
+}
+</style>
+
+<canvas id="c"></canvas>
+<div class="head">
+  <h1>San Francisco Bay seafloor and tides</h1>
+  <p class="sub">Real NOAA 3 m topobathy and NOAA SFBOFS tidal currents. Drag to orbit, scroll or pinch to zoom.</p>
+</div>
+<div class="panel" id="panel">
+  <h2>Tide clock</h2>
+  <div class="clock" id="clock">--</div>
+  <div class="flow" id="flow">Golden Gate: --</div>
+  <svg id="spark" aria-label="Golden Gate current over 24 hours"></svg>
+  <div class="row"><button id="play" class="on">Pause</button><input id="t" type="range" min="0" max="24" step="0.05" value="0" aria-label="Hour"></div>
+  <h2>Layers</h2>
+  <label class="chk"><input type="checkbox" id="lyCur" checked> Tidal currents (particles)</label>
+  <label class="chk"><input type="checkbox" id="lySwell"> Swell height (SWAN)</label>
+  <label class="chk"><input type="checkbox" id="lyLbl" checked> Spot and feature labels</label>
+  <div id="swellBox" hidden>
+    <select id="run" aria-label="Swell scenario"></select>
+    <div class="legend" id="hsLeg"></div>
+    <div class="ticks"><span>0 m</span><span>1.5</span><span>3</span><span>4.5+ m</span></div>
+    <p class="note">Significant wave height from SWAN with currents and tide level from the same SFBOFS hour.</p>
+  </div>
+  <h2>Seafloor</h2>
+  <div class="row"><label for="ex">Vertical exaggeration</label><span id="exv">25×</span></div>
+  <input id="ex" type="range" min="1" max="60" step="1" value="25">
+  <div class="legend" id="depLeg"></div>
+  <div class="ticks"><span>-110 m</span><span>-60</span><span>-20</span><span>0</span><span>land</span></div>
+  <p class="note" id="src">Depths NAVD88. Land is drawn at 3× so the hills don't hide the water.</p>
+</div>
+<div id="labels"></div>
+<div id="load">Loading seafloor…</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const LAT0 = 37.775, KX = Math.cos(LAT0 * Math.PI / 180) * 111.32, KY = 110.95, LON0 = -122.55;
+const X = lon => (lon - LON0) * KX, Z = lat => -(lat - LAT0) * KY;
+const DEP = [[-110,'#0a2f55'],[-60,'#145f96'],[-35,'#2a8fc4'],[-20,'#49b8d6'],[-10,'#8fdbd8'],[-3,'#c9efdc'],[0,'#e3d9b5']];
+const LAND = [[0,'#cfc59a'],[60,'#9aa872'],[250,'#6f8253'],[500,'#8b8a6e'],[800,'#c9c3b4']];
+const HS = [[0,'#1b1f5e'],[1,'#2a5fb0'],[2,'#2fb5a6'],[3,'#f3d34a'],[4,'#ff7a2e'],[5,'#ff2e7e']];
+const ramp = (stops, v) => { const c = new THREE.Color(); if (v <= stops[0][0]) return c.set(stops[0][1]); for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) { const [a, ca] = stops[i-1], [b, cb] = stops[i]; return c.set(ca).lerp(new THREE.Color(cb), (v - a) / (b - a)); } return c.set(stops[stops.length-1][1]); };
+const css = (stops, n) => Array.from({length: n}, (_, i) => `<span style="background:#${ramp(stops, stops[0][0] + (stops[stops.length-1][0] - stops[0][0]) * i / (n - 1)).getHexString()}"></span>`).join('');
+$('depLeg').innerHTML = css(DEP, 12) + css(LAND, 3); $('hsLeg').innerHTML = css(HS, 14);
+
+const SPOTS = [
+  ['Middle Beach', 37.7542, -122.5100], ['Judah–Kirkham', 37.7604, -122.5106], ['Beach Chalet', 37.7695, -122.5112],
+  ["Kelly's Cove", 37.7727, -122.5122], ['Baker Beach', 37.7935, -122.4840], ['Fort Point', 37.8104, -122.4772], ['Cronkite', 37.8318, -122.5385]];
+const FEATS = [['SF Bar', 37.775, -122.62], ['Potato Patch', 37.805, -122.565], ['Main Ship Channel', 37.788, -122.585], ['Golden Gate', 37.8195, -122.4783], ['Alcatraz', 37.8267, -122.4230], ['Point Bonita', 37.8156, -122.5297]];
+
+const renderer = new THREE.WebGLRenderer({canvas: $('c'), antialias: true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#06141f'); 
+const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
+camera.position.set(-9, 13, 17);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.target.set(-3, -1, -1); controls.maxPolarAngle = Math.PI * 0.49; controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight('#e6f4ff', '#2a3d4a', 0.95));
+const sun = new THREE.DirectionalLight('#ffffff', 1.1); sun.position.set(-40, 22, -25); scene.add(sun);
+const resize = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
+addEventListener('resize', resize); resize();
+
+let meta, terr, cur, swan, geo, elev, waterMat, swellMesh, swellTex;
+const fetchOk = p => fetch(p).then(r => { if (!r.ok) throw new Error(p + ' ' + r.status); return r; });
+const unb64 = s => { const bin = atob(s.trim()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
+// binary grids are served as .bin, or as base64 text (.bin.b64.txt) where raw binary can't be hosted
+const get = (p, t) => t === 'json' ? fetchOk(p).then(r => r.json()) : fetchOk(p).then(r => r.arrayBuffer()).catch(() => fetchOk(p + '.b64.txt').then(r => r.text()).then(unb64));
+
+function buildTerrain() {
+  const m = meta.terrain, nx = m.nx, ny = m.ny, n = nx * ny;
+  elev = new Float32Array(n); for (let i = 0; i < n; i++) elev[i] = terr[i] * m.scale;
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i, lon = m.west + (m.east - m.west) * i / (nx - 1), lat = m.south + (m.north - m.south) * j / (ny - 1);
+    pos[3*k] = X(lon); pos[3*k+2] = Z(lat);
+    const c = elev[k] < 0 ? ramp(DEP, elev[k]) : ramp(LAND, elev[k]); col[3*k] = c.r; col[3*k+1] = c.g; col[3*k+2] = c.b;
+  }
+  const idx = new Uint32Array((nx - 1) * (ny - 1) * 6); let q = 0;
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j*nx+i, b = a+1, c = a+nx, d = c+1; idx[q++]=a; idx[q++]=b; idx[q++]=c; idx[q++]=b; idx[q++]=d; idx[q++]=c; }
+  geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  setExag(25);
+  scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({vertexColors: true})));
+  waterMat = new THREE.MeshBasicMaterial({color: '#4fb3d9', transparent: true, opacity: 0.12, depthWrite: false});
+  const w = new THREE.Mesh(new THREE.PlaneGeometry(X(m.east) - X(m.west), Z(m.south) - Z(m.north)), waterMat);
+  w.rotation.x = -Math.PI / 2; w.position.set((X(m.east) + X(m.west)) / 2, 0.002, (Z(m.south) + Z(m.north)) / 2); scene.add(w);
+}
+function setExag(e) {
+  const p = geo.attributes.position.array, land = 3;
+  for (let k = 0; k < elev.length; k++) p[3*k+1] = (elev[k] < 0 ? elev[k] * e : elev[k] * land) / 1000;
+  geo.attributes.position.needsUpdate = true; geo.computeVertexNormals(); $('exv').textContent = e + '×';
+}
+
+// ---- currents ----
+const NP = 7000, pPos = new Float32Array(NP * 3), pCol = new Float32Array(NP * 3), pI = new Float32Array(NP), pJ = new Float32Array(NP), pAge = new Float32Array(NP);
+let pts, cm;
+const sampleUV = (fi, fj, t) => {
+  const nx = cm.nx, ny = cm.ny; if (fi < 0 || fj < 0 || fi >= nx - 1 || fj >= ny - 1) return [0, 0];
+  const i = fi | 0, j = fj | 0, a = fi - i, b = fj - j, t0 = Math.min(cm.nt - 1, Math.floor(t)), t1 = Math.min(cm.nt - 1, t0 + 1), w = t - t0;
+  const plane = nx * ny, at = (f, comp, ii, jj) => cur[(f * 2 + comp) * plane + jj * nx + ii];
+  const bil = (f, comp) => (at(f,comp,i,j)*(1-a) + at(f,comp,i+1,j)*a)*(1-b) + (at(f,comp,i,j+1)*(1-a) + at(f,comp,i+1,j+1)*a)*b;
+  return [((1-w)*bil(t0,0) + w*bil(t1,0)) * cm.scale, ((1-w)*bil(t0,1) + w*bil(t1,1)) * cm.scale];
+};
+const spawn = k => { for (let n = 0; n < 30; n++) { const i = Math.random() * (cm.nx - 1), j = Math.random() * (cm.ny - 1), [u, v] = sampleUV(i, j, hour); if (Math.hypot(u, v) > 0.25) { pI[k] = i; pJ[k] = j; pAge[k] = Math.random() * 120; return; } } pAge[k] = 999; };
+function buildCurrents() {
+  cm = meta.currents;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); g.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
+  pts = new THREE.Points(g, new THREE.PointsMaterial({size: 0.16, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false}));
+  scene.add(pts); for (let k = 0; k < NP; k++) spawn(k);
+}
+function stepCurrents(dt) {
+  const K = 0.9 * dt * 60, dLon = (cm.lon1 - cm.lon0) / (cm.nx - 1), dLat = (cm.lat1 - cm.lat0) / (cm.ny - 1), c = new THREE.Color();
+  for (let k = 0; k < NP; k++) {
+    const [u, v] = sampleUV(pI[k], pJ[k], hour), s = Math.hypot(u, v);
+    pAge[k] += dt * 60; if (s < 0.1 || pAge[k] > 160) { spawn(k); continue; }
+    pI[k] += u * K * 0.3; pJ[k] += v * K * 0.3;
+    pPos[3*k] = X(cm.lon0 + pI[k] * dLon); pPos[3*k+1] = 0.03; pPos[3*k+2] = Z(cm.lat0 + pJ[k] * dLat);
+    c.set(s < 0.5 ? '#2f9cc0' : s < 1 ? '#4fd1c5' : s < 1.5 ? '#f3d34a' : '#ff2e7e').lerp(new THREE.Color('#ffffff'), Math.max(0, 1 - pAge[k] / 12) * 0.6);
+    pCol[3*k] = c.r; pCol[3*k+1] = c.g; pCol[3*k+2] = c.b;
+  }
+  pts.geometry.attributes.position.needsUpdate = true; pts.geometry.attributes.color.needsUpdate = true;
+}
+
+// ---- swell ----
+function buildSwell() {
+  if (!meta.swan) { $('lySwell').disabled = true; $('lySwell').parentElement.title = 'SWAN runs still processing'; return; }
+  const s = meta.swan, nx = s.nx, ny = s.ny;
+  $('run').innerHTML = s.runs.map((r, i) => `<option value="${i}">${r.hs} m at ${r.tp} s from ${r.dir}° · ${r.tide} tide${r.current ? '' : ' (no current)'}</option>`).join('');
+  swellTex = new THREE.DataTexture(new Uint8Array(nx * ny * 4), nx, ny, THREE.RGBAFormat); swellTex.magFilter = THREE.LinearFilter; swellTex.minFilter = THREE.LinearFilter;
+  swellMesh = new THREE.Mesh(new THREE.PlaneGeometry(X(s.east) - X(s.west), Z(s.south) - Z(s.north)), new THREE.MeshBasicMaterial({map: swellTex, transparent: true, depthWrite: false}));
+  swellMesh.rotation.x = -Math.PI / 2; swellMesh.position.set((X(s.east) + X(s.west)) / 2, 0.01, (Z(s.south) + Z(s.north)) / 2); swellMesh.visible = false; scene.add(swellMesh);
+  setRun(0);
+}
+function setRun(r) {
+  const s = meta.swan, n = s.nx * s.ny, base = r * 3 * n, d = swellTex.image.data;
+  for (let k = 0; k < n; k++) { const h = swan[base + k]; if (h === 255) { d[4*k+3] = 0; continue; } const c = ramp(HS, h * 0.02); d[4*k] = c.r * 255; d[4*k+1] = c.g * 255; d[4*k+2] = c.b * 255; d[4*k+3] = 215; }
+  swellTex.needsUpdate = true;
+}
+
+// ---- tide clock ----
+let hour = 0, playing = true;
+const fmt = iso => { const d = new Date(new Date(iso).getTime() - 8 * 3600e3); const h = d.getUTCHours(), m = d.getUTCMinutes(); return `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d.getUTCDay()]} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]} ${d.getUTCDate()}, ${(h % 12) || 12}:${String(m).padStart(2,'0')} ${h < 12 ? 'AM' : 'PM'} PST`; };
+function drawSpark() {
+  const svg = $('spark'), W = svg.clientWidth || 290, H = 64, s = meta.gate.flood_positive, mx = Math.max(...s.map(Math.abs)) * 1.1;
+  const x = i => i / (s.length - 1) * W, y = v => H / 2 - v / mx * (H / 2 - 6);
+  const line = s.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+  const hx = x(hour);
+  svg.innerHTML = `<line x1="0" x2="${W}" y1="${H/2}" y2="${H/2}" stroke="#9db3c0" stroke-opacity=".35"/><text x="2" y="11" fill="#4fd1c5" font-size="11">flood (in)</text><text x="2" y="${H-3}" fill="#ffb347" font-size="11">ebb (out)</text><path d="${line}" fill="none" stroke="#e8f1f5" stroke-width="1.5"/><line x1="${hx}" x2="${hx}" y1="0" y2="${H}" stroke="#ff2e7e" stroke-width="2"/>`;
+}
+function updateClock() {
+  const t = meta.currents.times, i = Math.min(t.length - 1, Math.floor(hour)), w = hour - i, iso = new Date(new Date(t[0]).getTime() + hour * 3600e3).toISOString();
+  $('clock').textContent = fmt(iso);
+  const s = meta.gate.flood_positive, v = (1 - w) * s[i] + w * s[Math.min(s.length - 1, i + 1)], kn = Math.abs(v) * 1.944;
+  $('flow').innerHTML = Math.abs(v) < 0.15 ? 'Golden Gate: <b>near slack</b>' : `Golden Gate: <b style="color:${v > 0 ? 'var(--flood)' : 'var(--ebb)'}">${v > 0 ? 'flood' : 'ebb'} ${Math.abs(v).toFixed(2)} m/s (${kn.toFixed(1)} kn)</b> depth-averaged`;
+  $('t').value = hour; drawSpark();
+}
+
+// ---- labels ----
+const lblEls = [];
+function buildLabels() {
+  const box = $('labels');
+  for (const [name, lat, lon, cls] of [...SPOTS.map(s => [...s, 'spot']), ...FEATS.map(f => [...f, 'feat'])]) {
+    const el = document.createElement('div'); el.className = 'lbl ' + cls; el.textContent = name; box.appendChild(el);
+    lblEls.push([el, new THREE.Vector3(X(lon), 0.05, Z(lat))]);
+  }
+}
+const v3 = new THREE.Vector3();
+function placeLabels() {
+  const on = $('lyLbl').checked, w = innerWidth, h = innerHeight;
+  for (const [el, p] of lblEls) { v3.copy(p).project(camera); const vis = on && v3.z < 1 && Math.abs(v3.x) < 1.05 && Math.abs(v3.y) < 1.05; el.hidden = !vis; if (vis) el.style.transform = `translate(${(v3.x + 1) / 2 * w}px,${(1 - v3.y) / 2 * h}px) translate(-50%,-100%)`; }
+}
+
+// ---- wiring ----
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; $('play').classList.toggle('on', playing); };
+$('t').oninput = e => { hour = +e.target.value; updateClock(); };
+$('ex').oninput = e => setExag(+e.target.value);
+$('lyCur').onchange = e => { pts.visible = e.target.checked; };
+$('lySwell').onchange = e => { if (swellMesh) swellMesh.visible = e.target.checked; $('swellBox').hidden = !e.target.checked; waterMat.opacity = e.target.checked ? 0 : 0.12; };
+$('run').onchange = e => setRun(+e.target.value);
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (playing) { hour += dt / 4; if (hour > meta.currents.nt - 1) hour = 0; updateClock(); }
+  if (pts.visible) stepCurrents(dt);
+  controls.update(); renderer.render(scene, camera); placeLabels(); requestAnimationFrame(frame);
+}
+
+Promise.all([get('data/meta.json', 'json'), get('data/terrain.bin'), get('data/currents.bin')]).then(async ([m, t, c]) => {
+  meta = m; terr = new Int16Array(t); cur = new Int8Array(c);
+  if (meta.swan) swan = new Uint8Array(await get('data/swan.bin'));
+  buildTerrain(); buildCurrents(); buildSwell(); buildLabels(); updateClock();
+  $('load').hidden = true; requestAnimationFrame(frame);
+}).catch(e => { $('load').textContent = 'Could not load data: ' + e.message; });
+}
+</script>
