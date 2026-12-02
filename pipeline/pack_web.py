@@ -18,6 +18,26 @@ import pathlib
 import numpy as np
 
 
+def scan_runs(swan_dir: pathlib.Path, cur) -> list[dict]:
+    """Finished SWAN runs, read from directory names like ebb_d290_t14_h3[_nocur] (works mid-batch)."""
+    import re
+
+    gate = json.loads(str(cur["gate"]))
+    s = np.array(gate["flood_positive"])
+    frames = {"flood": int(s.argmax()), "ebb": int(s.argmin()), "slack": int(np.abs(s).argmin())}
+    pat = re.compile(r"^(ebb|flood|slack)_d(\d+)_t(\d+)_h([\d.]+)(_nocur)?$")
+    out = []
+    for d in sorted(swan_dir.glob("*/out.mat")):
+        m = pat.match(d.parent.name)
+        if not m:
+            continue
+        tide = m.group(1)
+        out.append(dict(id=d.parent.name, tide=tide, dir=float(m.group(2)), tp=float(m.group(3)), hs=float(m.group(4)),
+                        current=m.group(5) is None, time=str(cur["times"][frames[tide]])))
+    order = {"ebb": 0, "slack": 1, "flood": 2}
+    return sorted(out, key=lambda r: (r["dir"], r["tp"], order[r["tide"]], not r["current"]))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--processed", default="data/processed")
@@ -47,14 +67,14 @@ def main() -> None:
     )
 
     swan_dir = pathlib.Path(a.swan)
-    idx_file = swan_dir / "index.json"
     runs = []
-    if idx_file.exists():
+    cases = scan_runs(swan_dir, c)
+    if cases:
         from scipy.io import loadmat
 
         smeta = json.loads((p / "grid_swan_regional.json").read_text())
         blobs = []
-        for case in json.loads(idx_file.read_text())["cases"]:
+        for case in cases:
             f = swan_dir / case["id"] / "out.mat"
             if not f.exists():
                 continue
