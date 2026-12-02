@@ -1,0 +1,42 @@
+# Data manifest. "verified" = page opened and checked on 2026-12-02.
+bathymetry:
+  usgs_ds781_offshore_sf:
+    desc: USGS DS 781 Bathymetry, Offshore of San Francisco (CSMP multibeam), 2 m, NAVD88, UTM 10N
+    page: https://pubs.usgs.gov/ds/781/OffshoreSanFrancisco/data_catalog_OffshoreSanFrancisco.html
+    status: verified
+  ncei_sf_bay_13as:
+    desc: NOAA NCEI San Francisco Bay 1/3 arc-second NAVD88 coastal DEM (2010)
+    url: https://www.ngdc.noaa.gov/thredds/fileServer/regional/san_francisco_13_navd88_2010.nc
+    status: verified
+  ncei_central_ca_1as:
+    desc: NOAA NCEI Central California 1 arc-second DEM (outer shelf)
+    page: https://www.ncei.noaa.gov/metadata/geoportal/rest/metadata/item/gov.noaa.ngdc.mgg.dem:665/html
+    status: to confirm
+  usgs_ocean_beach_shorelines:
+    desc: USGS Ocean Beach shoreline data 2004-2021 (221 surveys)
+    doi: https://doi.org/10.5066/P13CAWLM
+    status: verified
+tides_currents:
+  noaa_tide_9414290:
+    desc: NOAA tide gauge, San Francisco (Golden Gate)
+    api: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter
+  noaa_currents_golden_gate:
+    stations: [SFB1201, SFB1203]
+    api: https://api.tidesandcurrents.noaa.gov/api/prod/datagetter
+  sfbofs:
+    desc: NOAA SF Bay Operational Forecast System
+    info: https://tidesandcurrents.noaa.gov/ofs/sfbofs/sfbofs_info.html
+    thredds: https://opendap.co-ops.nos.noaa.gov/thredds/catalog.html
+    status: verified
+waves_wind:
+  cdip_029_point_reyes:
+    desc: CDIP 029 Point Reyes (NDBC 46214), directional waves since 1996
+    erddap: https://erddap.cencoos.org/erddap/tabledap/edu_ucsd_cdip_029.html
+    status: verified
+  cdip_142_sf_bar:
+    desc: CDIP 142 San Francisco Bar (NDBC 46237)
+    status: to confirm
+  ndbc_46026:
+    desc: NDBC 46026 San Francisco, wind and waves
+  ndbc_ftpc1:
+    desc: NDBC FTPC1 Fort Point, wind

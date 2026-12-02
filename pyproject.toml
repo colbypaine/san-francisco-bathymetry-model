@@ -1,0 +1,23 @@
+[project]
+name = "sf-bathymetry-model"
+version = "0.0.1"
+description = "Bathymetry, tide, current and surf models for San Francisco Bay"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy",
+  "xarray",
+  "netCDF4",
+  "zarr",
+  "rasterio",
+  "pyproj",
+  "requests",
+  "pyyaml",
+  "pandas",
+  "matplotlib",
+]
+
+[project.optional-dependencies]
+emulator = ["scikit-learn", "scipy"]
+
+[tool.setuptools.packages.find]
+include = ["data*", "bathy*", "pipeline*", "validation*"]

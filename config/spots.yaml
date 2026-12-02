@@ -1,0 +1,42 @@
+# Surf spots and priority zones.
+# Coordinates are APPROXIMATE (WGS84) and get refined in Phase 0 against the 2 m bathymetry.
+# Ocean Beach streets run north to south: Fulton (Beach Chalet), Lincoln, Irving, Judah,
+# Kirkham, Lawton, Moraga, Noriega, Ortega, ... Sloat.
+
+spots:
+  ocean_beach:
+    name: Ocean Beach
+    grid: three overlapping ~1.5 km alongshore grids (north, middle, south)
+    priority_zones:
+      - id: beach_chalet
+        name: In front of the Beach Chalet (Fulton St)
+        approx: [37.7695, -122.5105]
+      - id: judah_kirkham
+        name: Judah St to Kirkham St
+        approx_north: [37.7613, -122.5094]
+        approx_south: [37.7595, -122.5092]
+      - id: middle_beach
+        name: Middle Beach, Moraga St to Ortega St
+        approx_north: [37.7560, -122.5085]
+        approx_south: [37.7524, -122.5082]
+    levers: [bar_state]
+  kellys_cove:
+    name: Kelly's Cove
+    approx: [37.7725, -122.5110]
+    notes: sheltered by Seal Rocks and Point Lobos; shares the Ocean Beach north grid edge
+  baker_beach:
+    name: Baker Beach
+    approx: [37.7935, -122.4838]
+    notes: strong alongshore tidal current; needs the current field inside the grid
+  fort_point:
+    name: Fort Point
+    approx: [37.8106, -122.4771]
+    notes: diffraction into the Gate, ebb opposing swell; finest grid
+  cronkite:
+    name: Cronkite (Rodeo Beach)
+    approx: [37.8318, -122.5383]
+    notes: NW exposure, Bonita Cove headland shadow
+
+later:
+  - mavericks
+  - bolinas
