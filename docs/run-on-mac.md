@@ -1,0 +1,68 @@
+# Running the pipeline on an Apple Silicon Mac (M4, 24 GB)
+
+Everything here runs on the M4. SWAN is the slow step: about 6 minutes per scenario on 4 cores,
+so 8 to 10 performance + efficiency cores should land around 3 to 5 minutes per run.
+
+## 1. One-time setup (about 10 minutes)
+
+```bash
+# micromamba (a small conda) for SWAN and the geospatial Python stack
+brew install micromamba
+micromamba shell init -s zsh -r ~/micromamba && exec zsh
+
+# Python tools (native arm64)
+micromamba create -y -n sfbay -c conda-forge python=3.12 numpy scipy xarray netcdf4 rasterio matplotlib requests pyyaml zarr pandas
+
+# SWAN 41.51. conda-forge ships an Intel macOS build, which runs on Apple Silicon through Rosetta 2.
+softwareupdate --install-rosetta --agree-to-license   # once, if Rosetta is not installed yet
+micromamba create -y -n swan --platform osx-64 -c conda-forge swan
+
+git clone https://github.com/colbypaine/san-francisco-bathymetry-model
+cd san-francisco-bathymetry-model
+```
+
+## 2. Data (about 3 GB, 5 to 15 minutes)
+
+```bash
+micromamba activate sfbay
+python -m data.ingest.fetch_all --dest data/raw --sfbofs-day 2026-12-01
+```
+
+This pulls NOAA CUDEM 1/9 arc-second topobathy tiles and one day of NOAA SFBOFS currents from
+NOAA's open-data buckets on AWS, plus tide, current-prediction and Point Reyes buoy CSVs.
+Pick a spring-tide day for `--sfbofs-day` to see the strongest ebb and flood.
+
+## 3. Grids, currents, swell runs, web data
+
+```bash
+python -m bathy.build_grids --raw data/raw --out data/processed
+python -m pipeline.currents --sfbofs data/raw/sfbofs --grids data/processed --out data/processed
+
+# SWAN: put the swan env's binaries on PATH just for this step
+PATH="$HOME/micromamba/envs/swan/bin:$PATH" \
+python -m models.swan.run_scenarios --grids data/processed --out runs/swan \
+  --tides ebb slack flood --dirs 230 250 270 290 310 --periods 10 12 14 16 18 20 --mpi 8
+
+# ~25 m nested grids at Ocean Beach, the Gate (Baker, Fort Point) and Cronkite, driven by the runs above.
+# One process per run, several at once: about 2 min (Cronkite) to 7 min (Ocean Beach) per run per core.
+PATH="$HOME/micromamba/envs/swan/bin:$PATH" \
+python -m models.swan.run_nests --grids data/processed --regional runs/swan --out runs/swan_nest --jobs 8
+
+python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-nest runs/swan_nest --out web/public/data
+```
+
+That full SWAN set is 3 x 5 x 6 = 90 runs, roughly 5 to 7 hours, plus about 2 hours for the nests: start it before bed.
+Runs that already finished are skipped, so you can stop and restart any time.
+
+## 4. View it
+
+```bash
+cd web/public && python -m http.server 8000
+# open http://localhost:8000
+```
+
+## Notes
+
+- If `swanrun -mpi` complains about running as root or about slots, use `--mpi 1` (slower but always works)
+  or `export OMPI_MCA_rmaps_base_oversubscribe=1`.
+- Nothing here needs an NVIDIA GPU. The 3D breaking-wave close-ups are on hold until we decide to rent one.
