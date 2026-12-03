@@ -51,6 +51,14 @@ def main() -> None:
     z = np.load(p / "grid_overview.npy")
     (np.clip(np.round(z * 10), -32000, 32000).astype("<i2")).tofile(out / "terrain.bin")
 
+    patches = []
+    for f in sorted(p.glob("grid_coast_*.json")):
+        pm = json.loads(f.read_text())
+        pz = np.load(f.with_suffix(".npy"))
+        (np.clip(np.round(pz * 10), -32000, 32000).astype("<i2")).tofile(out / f"{pm['name']}.bin")
+        patches.append(dict(name=pm["name"], west=pm["west"], east=pm["east"], south=pm["south"],
+                            north=pm["north"], nx=pm["nx"], ny=pm["ny"], scale=0.1))
+
     c = np.load(p / "currents_overview.npz")
     uv = np.stack([c["u"], c["v"]], axis=1)  # t, 2, ny, nx
     np.clip(np.round(uv / 0.025), -127, 127).astype(np.int8).tofile(out / "currents.bin")
@@ -63,6 +71,7 @@ def main() -> None:
                       lat1=float(c["lat"][-1]), nx=int(c["lon"].size), ny=int(c["lat"].size),
                       nt=int(uv.shape[0]), scale=0.025, times=[str(t) for t in c["times"]]),
         gate=gate,
+        patches=patches,
         sources=["NOAA NCEI CUDEM 1/9 arc-second topobathy", "NOAA SFBOFS (FVCOM) hourly forecast fields"],
     )
 

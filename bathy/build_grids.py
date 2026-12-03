@@ -25,6 +25,10 @@ GRIDS = {
     "overview": dict(west=-122.85, east=-122.25, south=37.55, north=38.00, res=1 / 1440),
     # Regional SWAN computational grid: offshore boundary beyond the SF Bar.
     "swan_regional": dict(west=-123.05, east=-122.35, south=37.55, north=37.95, res=1 / 720),
+    # ~10 m (1/3 arc-second) close-up patches at the surf spots, for zooming in on the viewer
+    "coast_ocean_beach": dict(west=-122.535, east=-122.498, south=37.745, north=37.790, res=1 / 10800),
+    "coast_gate": dict(west=-122.500, east=-122.468, south=37.785, north=37.815, res=1 / 10800),
+    "coast_cronkite": dict(west=-122.556, east=-122.528, south=37.822, north=37.840, res=1 / 10800),
 }
 
 

@@ -40,6 +40,8 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
 .legend span{flex:1}
 .ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
 .note{font-size:12px;color:var(--dim);margin:10px 0 0}
+.spots{display:flex;flex-wrap:wrap;gap:6px}
+.spots button{padding:6px 10px;min-height:32px}
 .sel3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
 .sel3 select{padding:8px 4px;font-size:13px}
 .hs{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px;font-variant-numeric:tabular-nums}
@@ -74,10 +76,12 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
   <div id="swellBox" hidden>
     <div class="sel3"><select id="sDir" aria-label="Swell direction"></select><select id="sTp" aria-label="Swell period"></select><select id="sTide" aria-label="Tide"></select></div>
     <div class="legend" id="hsLeg"></div>
-    <div class="ticks"><span>0 m</span><span>1.5</span><span>3</span><span>4.5+ m</span></div>
-    <p class="note">Significant wave height from SWAN with currents and tide level from the same SFBOFS hour. 3 m offshore swell.</p>
+    <div class="ticks"><span>0 ft</span><span>5</span><span>10</span><span>15+ ft</span></div>
+    <p class="note">Significant wave height from SWAN with currents and tide level from the same SFBOFS hour. 10 ft (3 m) offshore swell.</p>
     <table class="hs" id="spotHs"></table>
   </div>
+  <h2>Fly to a spot</h2>
+  <div class="spots" id="spots"></div>
   <h2>Seafloor</h2>
   <div class="row"><label for="ex">Vertical exaggeration</label><span id="exv">25×</span></div>
   <input id="ex" type="range" min="1" max="60" step="1" value="25">
@@ -97,7 +101,7 @@ const LAT0 = 37.775, KX = Math.cos(LAT0 * Math.PI / 180) * 111.32, KY = 110.95, 
 const X = lon => (lon - LON0) * KX, Z = lat => -(lat - LAT0) * KY;
 const DEP = [[-110,'#0a2f55'],[-60,'#145f96'],[-35,'#2a8fc4'],[-20,'#49b8d6'],[-10,'#8fdbd8'],[-3,'#c9efdc'],[0,'#e3d9b5']];
 const LAND = [[0,'#cfc59a'],[60,'#9aa872'],[250,'#6f8253'],[500,'#8b8a6e'],[800,'#c9c3b4']];
-const HS = [[0,'#1b1f5e'],[1,'#2a5fb0'],[2,'#2fb5a6'],[3,'#f3d34a'],[4,'#ff7a2e'],[5,'#ff2e7e']];
+const HS = [[0,'#1b1f5e'],[3,'#2a5fb0'],[6,'#2fb5a6'],[9,'#f3d34a'],[12,'#ff7a2e'],[15,'#ff2e7e']]; // feet
 const ramp = (stops, v) => { const c = new THREE.Color(); if (v <= stops[0][0]) return c.set(stops[0][1]); for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) { const [a, ca] = stops[i-1], [b, cb] = stops[i]; return c.set(ca).lerp(new THREE.Color(cb), (v - a) / (b - a)); } return c.set(stops[stops.length-1][1]); };
 const css = (stops, n) => Array.from({length: n}, (_, i) => `<span style="background:#${ramp(stops, stops[0][0] + (stops[stops.length-1][0] - stops[0][0]) * i / (n - 1)).getHexString()}"></span>`).join('');
 $('depLeg').innerHTML = css(DEP, 12) + css(LAND, 3); $('hsLeg').innerHTML = css(HS, 14);
@@ -110,7 +114,7 @@ const FEATS = [['SF Bar', 37.775, -122.62], ['Potato Patch', 37.805, -122.565], 
 const renderer = new THREE.WebGLRenderer({canvas: $('c'), antialias: true});
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene(); scene.background = new THREE.Color('#06141f'); 
-const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
+const camera = new THREE.PerspectiveCamera(45, 1, 0.005, 500);
 camera.position.set(-9, 13, 17);
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.target.set(-3, -1, -1); controls.maxPolarAngle = Math.PI * 0.49; controls.enableDamping = true;
@@ -119,15 +123,16 @@ const sun = new THREE.DirectionalLight('#ffffff', 1.1); sun.position.set(-40, 22
 const resize = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', resize); resize();
 
-let meta, terr, cur, swan, geo, elev, waterMat, swellMesh, swellTex;
+let meta, terr, cur, swan, waterMat, swellMesh, swellTex;
 const fetchOk = p => fetch(p).then(r => { if (!r.ok) throw new Error(p + ' ' + r.status); return r; });
 const unb64 = s => { const bin = atob(s.trim()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
 // binary grids are served as .bin, or as base64 text (.bin.b64.txt) where raw binary can't be hosted
 const get = (p, t) => t === 'json' ? fetchOk(p).then(r => r.json()) : fetchOk(p).then(r => r.arrayBuffer()).catch(() => fetchOk(p + '.b64.txt').then(r => r.text()).then(unb64));
 
-function buildTerrain() {
-  const m = meta.terrain, nx = m.nx, ny = m.ny, n = nx * ny;
-  elev = new Float32Array(n); for (let i = 0; i < n; i++) elev[i] = terr[i] * m.scale;
+const grids = [];
+function gridMesh(m, raw, patch) {
+  const nx = m.nx, ny = m.ny, n = nx * ny, elev = new Float32Array(n);
+  for (let i = 0; i < n; i++) elev[i] = raw[i] * m.scale;
   const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const k = j * nx + i, lon = m.west + (m.east - m.west) * i / (nx - 1), lat = m.south + (m.north - m.south) * j / (ny - 1);
@@ -136,18 +141,43 @@ function buildTerrain() {
   }
   const idx = new Uint32Array((nx - 1) * (ny - 1) * 6); let q = 0;
   for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j*nx+i, b = a+1, c = a+nx, d = c+1; idx[q++]=a; idx[q++]=b; idx[q++]=c; idx[q++]=b; idx[q++]=d; idx[q++]=c; }
-  geo = new THREE.BufferGeometry();
+  const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
-  setExag(25);
-  scene.add(new THREE.Mesh(geo, new THREE.MeshLambertMaterial({vertexColors: true})));
+  // close-up patches sit over the coarse Bay mesh; polygon offset makes them win the depth test
+  const mat = new THREE.MeshLambertMaterial({vertexColors: true, polygonOffset: patch, polygonOffsetFactor: -2, polygonOffsetUnits: -8});
+  grids.push({geo, elev}); scene.add(new THREE.Mesh(geo, mat));
+}
+function buildTerrain(patchData) {
+  const m = meta.terrain;
+  gridMesh(m, terr, false);
+  (meta.patches || []).forEach((pm, i) => gridMesh(pm, patchData[i], true));
+  setExag(+$('ex').value);
   waterMat = new THREE.MeshBasicMaterial({color: '#4fb3d9', transparent: true, opacity: 0.12, depthWrite: false});
   const w = new THREE.Mesh(new THREE.PlaneGeometry(X(m.east) - X(m.west), Z(m.south) - Z(m.north)), waterMat);
   w.rotation.x = -Math.PI / 2; w.position.set((X(m.east) + X(m.west)) / 2, 0.002, (Z(m.south) + Z(m.north)) / 2); scene.add(w);
 }
 function setExag(e) {
-  const p = geo.attributes.position.array, land = 3;
-  for (let k = 0; k < elev.length; k++) p[3*k+1] = (elev[k] < 0 ? elev[k] * e : elev[k] * land) / 1000;
-  geo.attributes.position.needsUpdate = true; geo.computeVertexNormals(); $('exv').textContent = e + '×';
+  const land = 3;
+  for (const {geo, elev} of grids) {
+    const p = geo.attributes.position.array;
+    for (let k = 0; k < elev.length; k++) p[3*k+1] = (elev[k] < 0 ? elev[k] * e : elev[k] * land) / 1000;
+    geo.attributes.position.needsUpdate = true; geo.computeVertexNormals();
+  }
+  $('exv').textContent = e + '×';
+}
+
+// ---- fly to a spot ----
+let fly = null;
+function flyTo(lat, lon) {
+  $('ex').value = 6; setExag(6); // near shore, a gentler exaggeration reads truer
+  const t = new THREE.Vector3(X(lon), 0, Z(lat));
+  fly = {t0: performance.now(), fromT: controls.target.clone(), fromC: camera.position.clone(), toT: t, toC: t.clone().add(new THREE.Vector3(-1.1, 0.75, 0.9))};
+}
+function stepFly(now) {
+  if (!fly) return;
+  const k = Math.min(1, (now - fly.t0) / 1400), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+  controls.target.lerpVectors(fly.fromT, fly.toT, e); camera.position.lerpVectors(fly.fromC, fly.toC, e);
+  if (k >= 1) fly = null;
 }
 
 // ---- currents ----
@@ -164,7 +194,7 @@ const spawn = k => { for (let n = 0; n < 30; n++) { const i = Math.random() * (c
 function buildCurrents() {
   cm = meta.currents;
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); g.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
-  pts = new THREE.Points(g, new THREE.PointsMaterial({size: 0.16, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false}));
+  pts = new THREE.Points(g, new THREE.PointsMaterial({size: 3, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false}));
   scene.add(pts); for (let k = 0; k < NP; k++) spawn(k);
 }
 function stepCurrents(dt) {
@@ -206,7 +236,7 @@ function pickRun() {
 }
 function setRun(r) {
   const s = meta.swan, n = s.nx * s.ny, base = r * 3 * n, d = swellTex.image.data;
-  for (let k = 0; k < n; k++) { const h = swan[base + k]; if (h === 255) { d[4*k+3] = 0; continue; } const c = ramp(HS, h * 0.02); d[4*k] = c.r * 255; d[4*k+1] = c.g * 255; d[4*k+2] = c.b * 255; d[4*k+3] = 215; }
+  for (let k = 0; k < n; k++) { const h = swan[base + k]; if (h === 255) { d[4*k+3] = 0; continue; } const c = ramp(HS, h * 0.02 * 3.281); d[4*k] = c.r * 255; d[4*k+1] = c.g * 255; d[4*k+2] = c.b * 255; d[4*k+3] = 215; }
   swellTex.needsUpdate = true;
 }
 
@@ -256,13 +286,16 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (playing) { hour += dt / 4; if (hour > meta.currents.nt - 1) hour = 0; updateClock(); }
   if (pts.visible) stepCurrents(dt);
-  controls.update(); renderer.render(scene, camera); placeLabels(); requestAnimationFrame(frame);
+  stepFly(now); controls.update(); renderer.render(scene, camera); placeLabels(); requestAnimationFrame(frame);
 }
 
 Promise.all([get('data/meta.json', 'json'), get('data/terrain.bin'), get('data/currents.bin')]).then(async ([m, t, c]) => {
   meta = m; terr = new Int16Array(t); cur = new Int8Array(c);
+  const patchData = (await Promise.all((meta.patches || []).map(pm => get(`data/${pm.name}.bin`)))).map(b => new Int16Array(b));
   if (meta.swan) swan = new Uint8Array(await get('data/swan.bin'));
-  buildTerrain(); buildCurrents(); buildSwell(); buildLabels(); updateClock();
+  buildTerrain(patchData); buildCurrents();
+  $('spots').innerHTML = SPOTS.map(([n], i) => `<button data-i="${i}">${n}</button>`).join('') + '<button data-i="-1">Whole Bay</button>';
+  $('spots').onclick = e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i; if (i < 0) { $('ex').value = 25; setExag(25); fly = {t0: performance.now(), fromT: controls.target.clone(), fromC: camera.position.clone(), toT: new THREE.Vector3(-3, -1, -1), toC: new THREE.Vector3(-9, 13, 17)}; } else flyTo(SPOTS[i][1], SPOTS[i][2]); }; buildSwell(); buildLabels(); updateClock();
   $('load').hidden = true; requestAnimationFrame(frame);
 }).catch(e => { $('load').textContent = 'Could not load data: ' + e.message; });
 }
