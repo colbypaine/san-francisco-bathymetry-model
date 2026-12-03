@@ -40,6 +40,12 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
 .legend span{flex:1}
 .ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
 .note{font-size:12px;color:var(--dim);margin:10px 0 0}
+.sel3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.sel3 select{padding:8px 4px;font-size:13px}
+.hs{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px;font-variant-numeric:tabular-nums}
+.hs td{padding:3px 0;border-top:1px solid var(--line)}
+.hs td+td{text-align:right}
+.hs .up{color:var(--flood)}.hs .dn{color:var(--ebb)}
 .lbl{position:fixed;left:0;top:0;transform:translate(-50%,-100%);font:500 12px Inter,sans-serif;color:var(--ink);white-space:nowrap;pointer-events:none;text-shadow:0 0 4px #000,0 0 2px #000;padding-bottom:6px}
 .lbl.spot::after{content:'';position:absolute;left:50%;bottom:0;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:var(--pink);box-shadow:0 0 0 2px #fff}
 .lbl.feat{color:var(--dim);font-style:italic;padding-bottom:0}
@@ -66,10 +72,11 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
   <label class="chk"><input type="checkbox" id="lySwell"> Swell height (SWAN)</label>
   <label class="chk"><input type="checkbox" id="lyLbl" checked> Spot and feature labels</label>
   <div id="swellBox" hidden>
-    <select id="run" aria-label="Swell scenario"></select>
+    <div class="sel3"><select id="sDir" aria-label="Swell direction"></select><select id="sTp" aria-label="Swell period"></select><select id="sTide" aria-label="Tide"></select></div>
     <div class="legend" id="hsLeg"></div>
     <div class="ticks"><span>0 m</span><span>1.5</span><span>3</span><span>4.5+ m</span></div>
-    <p class="note">Significant wave height from SWAN with currents and tide level from the same SFBOFS hour.</p>
+    <p class="note">Significant wave height from SWAN with currents and tide level from the same SFBOFS hour. 3 m offshore swell.</p>
+    <table class="hs" id="spotHs"></table>
   </div>
   <h2>Seafloor</h2>
   <div class="row"><label for="ex">Vertical exaggeration</label><span id="exv">25×</span></div>
@@ -177,11 +184,25 @@ function stepCurrents(dt) {
 function buildSwell() {
   if (!meta.swan) { $('lySwell').disabled = true; $('lySwell').parentElement.title = 'SWAN runs still processing'; return; }
   const s = meta.swan, nx = s.nx, ny = s.ny;
-  $('run').innerHTML = s.runs.map((r, i) => `<option value="${i}">${r.hs} m at ${r.tp} s from ${r.dir}° · ${r.tide} tide${r.current ? '' : ' (no current)'}</option>`).join('');
+  const uniq = k => [...new Set(s.runs.map(r => r[k]))].sort((a, b) => a < b ? -1 : 1);
+  $('sDir').innerHTML = uniq('dir').map(v => `<option value="${v}">from ${v}°</option>`).join('');
+  $('sTp').innerHTML = uniq('tp').map(v => `<option value="${v}">${v} s</option>`).join('');
+  $('sTide').innerHTML = uniq('tide').map(v => `<option value="${v}">${v}</option>`).join('');
+  $('sDir').value = s.runs.some(r => r.dir === 290) ? 290 : uniq('dir')[0]; $('sTp').value = s.runs.some(r => r.tp === 14) ? 14 : uniq('tp')[0];
   swellTex = new THREE.DataTexture(new Uint8Array(nx * ny * 4), nx, ny, THREE.RGBAFormat); swellTex.magFilter = THREE.LinearFilter; swellTex.minFilter = THREE.LinearFilter;
   swellMesh = new THREE.Mesh(new THREE.PlaneGeometry(X(s.east) - X(s.west), Z(s.south) - Z(s.north)), new THREE.MeshBasicMaterial({map: swellTex, transparent: true, depthWrite: false}));
   swellMesh.rotation.x = -Math.PI / 2; swellMesh.position.set((X(s.east) + X(s.west)) / 2, 0.01, (Z(s.south) + Z(s.north)) / 2); swellMesh.visible = false; scene.add(swellMesh);
-  setRun(0);
+  pickRun();
+}
+const SPOT_PTS = [['Middle Beach', 37.754, -122.516], ['Judah–Kirkham', 37.760, -122.517], ["Kelly's Cove", 37.772, -122.518], ['Baker Beach', 37.794, -122.488], ['Fort Point', 37.811, -122.479], ['Cronkite', 37.829, -122.545], ['Potato Patch', 37.805, -122.565]];
+const findRun = (d, t, tide) => meta.swan.runs.findIndex(r => r.dir === d && r.tp === t && r.tide === tide && r.current);
+const hsAt = (r, lat, lon) => { const s = meta.swan, i = Math.round((lon - s.west) / (s.east - s.west) * (s.nx - 1)), j = Math.round((lat - s.south) / (s.north - s.south) * (s.ny - 1)), h = swan[r * 3 * s.nx * s.ny + j * s.nx + i]; return h === 255 ? null : h * 0.02; };
+function pickRun() {
+  const d = +$('sDir').value, t = +$('sTp').value, tide = $('sTide').value, r = findRun(d, t, tide);
+  if (r < 0) { $('spotHs').innerHTML = '<tr><td>This combination is still computing.</td></tr>'; return; }
+  setRun(r);
+  const other = findRun(d, t, tide === 'ebb' ? 'flood' : 'ebb'), oname = tide === 'ebb' ? 'flood' : 'ebb';
+  $('spotHs').innerHTML = '<tr><td><b>Swell height (Hs) in 5–15 m depth</b></td><td><b>' + tide + '</b></td><td><b>vs ' + oname + '</b></td></tr>' + SPOT_PTS.map(([n, la, lo]) => { const a = hsAt(r, la, lo), b = other < 0 ? null : hsAt(other, la, lo); const diff = a != null && b != null ? a - b : null; return `<tr><td>${n}</td><td>${a == null ? '–' : (a * 3.281).toFixed(1) + ' ft'}</td><td class="${diff > 0.05 ? 'up' : diff < -0.05 ? 'dn' : ''}">${diff == null ? '–' : (diff > 0 ? '+' : '') + (diff * 3.281).toFixed(1) + ' ft'}</td></tr>`; }).join('');
 }
 function setRun(r) {
   const s = meta.swan, n = s.nx * s.ny, base = r * 3 * n, d = swellTex.image.data;
@@ -228,7 +249,7 @@ $('t').oninput = e => { hour = +e.target.value; updateClock(); };
 $('ex').oninput = e => setExag(+e.target.value);
 $('lyCur').onchange = e => { pts.visible = e.target.checked; };
 $('lySwell').onchange = e => { if (swellMesh) swellMesh.visible = e.target.checked; $('swellBox').hidden = !e.target.checked; waterMat.opacity = e.target.checked ? 0 : 0.12; };
-$('run').onchange = e => setRun(+e.target.value);
+['sDir', 'sTp', 'sTide'].forEach(id => $(id).onchange = pickRun);
 
 let last = performance.now();
 function frame(now) {
