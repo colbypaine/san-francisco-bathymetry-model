@@ -1,12 +1,13 @@
 """Pack processed grids into compact binary files for the web viewer.
 
 Usage:
-    python -m pipeline.pack_web --processed data/processed --swan runs/swan --out web/public/data
+    python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-nest runs/swan_nest --out web/public/data
 
 Writes
     terrain.bin   int16 elevation in decimetres (NAVD88), row 0 = south, nx*ny
     currents.bin  int8 depth-averaged currents, 0.025 m/s units, [frame][u|v][row][col]
     swan.bin      per SWAN run: uint8 Hs (0.02 m units, 255 = dry), int8 mean dir offset (2 deg units), uint8 Tp (0.1 s)
+    swan_nest_*.bin  same layout on each ~25 m nested grid, one block per run in meta.swan.runs order (255 = not run)
     meta.json     grid geometry, times, Golden Gate series, SWAN run index
 """
 from __future__ import annotations
@@ -38,10 +39,25 @@ def scan_runs(swan_dir: pathlib.Path, cur) -> list[dict]:
     return sorted(out, key=lambda r: (r["dir"], r["tp"], order[r["tide"]], not r["current"]))
 
 
+def encode_swan(f: pathlib.Path, offshore_dir: float) -> np.ndarray:
+    """One SWAN out.mat -> [hs, dir offset, tp] uint8 planes."""
+    from scipy.io import loadmat
+
+    m = loadmat(f)
+    hs, dr, tp = m["Hsig"], m["Dir"], m["TPsmoo"] if "TPsmoo" in m else m.get("RTpeak")
+    dry = ~np.isfinite(hs) | (hs <= 0) | (hs < -900)
+    h8 = np.where(dry, 255, np.clip(np.round(hs / 0.02), 0, 254)).astype(np.uint8)
+    dd = ((dr - offshore_dir + 180) % 360) - 180  # offset from offshore direction
+    d8 = np.where(dry, 0, np.clip(np.round(dd / 2), -127, 127)).astype(np.int8)
+    t8 = np.where(dry | ~np.isfinite(tp), 0, np.clip(np.round(tp / 0.1), 0, 255)).astype(np.uint8)
+    return np.stack([h8, d8.view(np.uint8), t8])
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--processed", default="data/processed")
     ap.add_argument("--swan", default="runs/swan")
+    ap.add_argument("--swan-nest", default="runs/swan_nest")
     ap.add_argument("--out", default="web/public/data")
     a = ap.parse_args()
     p, out = pathlib.Path(a.processed), pathlib.Path(a.out)
@@ -79,30 +95,30 @@ def main() -> None:
     runs = []
     cases = scan_runs(swan_dir, c)
     if cases:
-        from scipy.io import loadmat
-
         smeta = json.loads((p / "grid_swan_regional.json").read_text())
         blobs = []
         for case in cases:
-            f = swan_dir / case["id"] / "out.mat"
-            if not f.exists():
-                continue
-            m = loadmat(f)
-            hs, dr, tp = m["Hsig"], m["Dir"], m["TPsmoo"] if "TPsmoo" in m else m.get("RTpeak")
-            dry = ~np.isfinite(hs) | (hs <= 0) | (hs < -900)
-            h8 = np.where(dry, 255, np.clip(np.round(hs / 0.02), 0, 254)).astype(np.uint8)
-            dd = ((dr - case["dir"] + 180) % 360) - 180  # offset from offshore direction
-            d8 = np.where(dry, 0, np.clip(np.round(dd / 2), -127, 127)).astype(np.int8)
-            t8 = np.where(dry | ~np.isfinite(tp), 0, np.clip(np.round(tp / 0.1), 0, 255)).astype(np.uint8)
-            blobs.append(np.stack([h8, d8.view(np.uint8), t8]))
+            blobs.append(encode_swan(swan_dir / case["id"] / "out.mat", case["dir"]))
             runs.append({k: case[k] for k in ("id", "tide", "dir", "tp", "hs", "current", "time")})
-        if blobs:
-            np.stack(blobs).tofile(out / "swan.bin")
-            meta["swan"] = dict(west=smeta["west"], east=smeta["east"], south=smeta["south"], north=smeta["north"],
-                                nx=smeta["nx"], ny=smeta["ny"], runs=runs,
-                                layout="[run][hs,dir,tp][row south->north][col west->east]")
+        np.stack(blobs).tofile(out / "swan.bin")
+        meta["swan"] = dict(west=smeta["west"], east=smeta["east"], south=smeta["south"], north=smeta["north"],
+                            nx=smeta["nx"], ny=smeta["ny"], runs=runs, nests=[],
+                            layout="[run][hs,dir,tp][row south->north][col west->east]")
+        nest_dir = pathlib.Path(a.swan_nest)
+        for f in sorted(p.glob("grid_nest_*.json")):
+            nm = json.loads(f.read_text())
+            done = [(nest_dir / nm["name"] / c["id"] / "out.mat") for c in cases]
+            if not any(d.exists() for d in done):
+                continue
+            empty = np.zeros((3, nm["ny"], nm["nx"]), np.uint8)
+            empty[0] = 255
+            nb = [encode_swan(d, c["dir"]) if d.exists() else empty for d, c in zip(done, cases)]
+            np.stack(nb).tofile(out / f"swan_{nm['name']}.bin")
+            meta["swan"]["nests"].append(dict(name=nm["name"], west=nm["west"], east=nm["east"], south=nm["south"],
+                                              north=nm["north"], nx=nm["nx"], ny=nm["ny"],
+                                              done=[d.exists() for d in done]))
     (out / "meta.json").write_text(json.dumps(meta))
-    print(f"terrain {z.shape}, currents {uv.shape}, swan runs {len(runs)} -> {out}")
+    print(f"terrain {z.shape}, currents {uv.shape}, swan runs {len(runs)}, nests {[n['name'] for n in meta.get('swan', {}).get('nests', [])]} -> {out}")
 
 
 if __name__ == "__main__":

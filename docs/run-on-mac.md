@@ -43,10 +43,15 @@ PATH="$HOME/micromamba/envs/swan/bin:$PATH" \
 python -m models.swan.run_scenarios --grids data/processed --out runs/swan \
   --tides ebb slack flood --dirs 230 250 270 290 310 --periods 10 12 14 16 18 20 --mpi 8
 
-python -m pipeline.pack_web --processed data/processed --swan runs/swan --out web/public/data
+# ~25 m nested grids at Ocean Beach, the Gate (Baker, Fort Point) and Cronkite, driven by the runs above.
+# One process per run, several at once: about 2 min (Cronkite) to 7 min (Ocean Beach) per run per core.
+PATH="$HOME/micromamba/envs/swan/bin:$PATH" \
+python -m models.swan.run_nests --grids data/processed --regional runs/swan --out runs/swan_nest --jobs 8
+
+python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-nest runs/swan_nest --out web/public/data
 ```
 
-That full SWAN set is 3 x 5 x 6 = 90 runs, roughly 5 to 7 hours: start it before bed.
+That full SWAN set is 3 x 5 x 6 = 90 runs, roughly 5 to 7 hours, plus about 2 hours for the nests: start it before bed.
 Runs that already finished are skipped, so you can stop and restart any time.
 
 ## 4. View it

@@ -29,6 +29,10 @@ GRIDS = {
     "coast_ocean_beach": dict(west=-122.535, east=-122.498, south=37.745, north=37.790, res=1 / 10800),
     "coast_gate": dict(west=-122.500, east=-122.468, south=37.785, north=37.815, res=1 / 10800),
     "coast_cronkite": dict(west=-122.556, east=-122.528, south=37.822, north=37.840, res=1 / 10800),
+    # ~25 m nested SWAN grids at the spots, driven by the regional SWAN runs (models/swan/run_nests.py)
+    "nest_ocean_beach": dict(west=-122.560, east=-122.500, south=37.738, north=37.792, res=1 / 4320),
+    "nest_gate": dict(west=-122.525, east=-122.465, south=37.778, north=37.822, res=1 / 4320),
+    "nest_cronkite": dict(west=-122.575, east=-122.525, south=37.812, north=37.848, res=1 / 4320),
 }
 
 

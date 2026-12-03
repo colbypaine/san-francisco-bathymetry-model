@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>SF Bay Seafloor</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -38,6 +39,11 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
 #spark{width:100%;height:64px;display:block}
 .legend{display:flex;height:10px;border-radius:3px;overflow:hidden;margin-top:6px}
 .legend span{flex:1}
+.bands{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-top:6px}
+.bands div{display:flex;align-items:center;gap:5px;font:500 11px Inter,sans-serif;color:var(--ink);white-space:nowrap}
+.bands i{width:16px;height:12px;border-radius:2px;flex:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.45)}
+#tip{position:fixed;left:0;top:0;pointer-events:none;background:rgba(6,20,31,.92);color:#fff;font:500 12px Inter,sans-serif;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,.25);white-space:nowrap;z-index:5}
+#tip b{font-size:15px}
 .ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
 .note{font-size:12px;color:var(--dim);margin:10px 0 0}
 .spots{display:flex;flex-wrap:wrap;gap:6px}
@@ -75,9 +81,8 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
   <label class="chk"><input type="checkbox" id="lyLbl" checked> Spot and feature labels</label>
   <div id="swellBox" hidden>
     <div class="sel3"><select id="sDir" aria-label="Swell direction"></select><select id="sTp" aria-label="Swell period"></select><select id="sTide" aria-label="Tide"></select></div>
-    <div class="legend" id="hsLeg"></div>
-    <div class="ticks"><span>0 ft</span><span>5</span><span>10</span><span>15+ ft</span></div>
-    <p class="note">Significant wave height from SWAN with currents and tide level from the same SFBOFS hour. 10 ft (3 m) offshore swell.</p>
+    <div class="bands" id="hsLeg"></div>
+    <p class="note">Swell height (significant wave height, Hs) in feet, for a 10 ft (3 m) offshore swell. Hover or tap the water to read the exact height. Near the spots the grid is ~25 m; elsewhere 150 m. Currents and tide level come from the same SFBOFS hour.</p>
     <table class="hs" id="spotHs"></table>
   </div>
   <h2>Fly to a spot</h2>
@@ -90,6 +95,7 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
   <p class="note" id="src">Depths NAVD88. Land is drawn at 3× so the hills don't hide the water.</p>
 </div>
 <div id="labels"></div>
+<div id="tip" hidden></div>
 <div id="load">Loading seafloor…</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -101,10 +107,14 @@ const LAT0 = 37.775, KX = Math.cos(LAT0 * Math.PI / 180) * 111.32, KY = 110.95, 
 const X = lon => (lon - LON0) * KX, Z = lat => -(lat - LAT0) * KY;
 const DEP = [[-110,'#0a2f55'],[-60,'#145f96'],[-35,'#2a8fc4'],[-20,'#49b8d6'],[-10,'#8fdbd8'],[-3,'#c9efdc'],[0,'#e3d9b5']];
 const LAND = [[0,'#cfc59a'],[60,'#9aa872'],[250,'#6f8253'],[500,'#8b8a6e'],[800,'#c9c3b4']];
-const HS = [[0,'#1b1f5e'],[3,'#2a5fb0'],[6,'#2fb5a6'],[9,'#f3d34a'],[12,'#ff7a2e'],[15,'#ff2e7e']]; // feet
+// swell height bands in feet: each band its own colour, dark to bright as waves grow (reads on blue water, colour-blind safe)
+const HSB = [[2,'#3a2d8f','0–2'],[4,'#7a3aa8','2–4'],[6,'#b8418f','4–6'],[8,'#e2536a','6–8'],[10,'#f57f3f','8–10'],[12,'#fbb13c','10–12'],[15,'#f5e050','12–15'],[1e9,'#fffbe6','15+']];
+const bandOf = ft => { for (let i = 0; i < HSB.length; i++) if (ft < HSB[i][0]) return i; return HSB.length - 1; };
+const HSC = HSB.map(b => new THREE.Color(b[1]));
 const ramp = (stops, v) => { const c = new THREE.Color(); if (v <= stops[0][0]) return c.set(stops[0][1]); for (let i = 1; i < stops.length; i++) if (v <= stops[i][0]) { const [a, ca] = stops[i-1], [b, cb] = stops[i]; return c.set(ca).lerp(new THREE.Color(cb), (v - a) / (b - a)); } return c.set(stops[stops.length-1][1]); };
 const css = (stops, n) => Array.from({length: n}, (_, i) => `<span style="background:#${ramp(stops, stops[0][0] + (stops[stops.length-1][0] - stops[0][0]) * i / (n - 1)).getHexString()}"></span>`).join('');
-$('depLeg').innerHTML = css(DEP, 12) + css(LAND, 3); $('hsLeg').innerHTML = css(HS, 14);
+$('depLeg').innerHTML = css(DEP, 12) + css(LAND, 3);
+$('hsLeg').innerHTML = HSB.map(b => `<div><i style="background:${b[1]}"></i>${b[2]} ft</div>`).join('');
 
 const SPOTS = [
   ['Middle Beach', 37.7542, -122.5100], ['Judah–Kirkham', 37.7604, -122.5106], ['Beach Chalet', 37.7695, -122.5112],
@@ -123,7 +133,7 @@ const sun = new THREE.DirectionalLight('#ffffff', 1.1); sun.position.set(-40, 22
 const resize = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', resize); resize();
 
-let meta, terr, cur, swan, waterMat, swellMesh, swellTex;
+let meta, terr, cur, swan, waterMat, swellLayers = [];
 const fetchOk = p => fetch(p).then(r => { if (!r.ok) throw new Error(p + ' ' + r.status); return r; });
 const unb64 = s => { const bin = atob(s.trim()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; };
 // binary grids are served as .bin, or as base64 text (.bin.b64.txt) where raw binary can't be hosted
@@ -211,22 +221,40 @@ function stepCurrents(dt) {
 }
 
 // ---- swell ----
-function buildSwell() {
+// layers[0] is the 150 m regional grid; the rest are ~25 m nests near the spots, drawn on top
+function swellLayer(g, data, order) {
+  const tex = new THREE.DataTexture(new Uint8Array(g.nx * g.ny * 4), g.nx, g.ny, THREE.RGBAFormat); tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(X(g.east) - X(g.west), Z(g.south) - Z(g.north)), new THREE.MeshBasicMaterial({map: tex, transparent: true, depthWrite: false}));
+  mesh.rotation.x = -Math.PI / 2; mesh.position.set((X(g.east) + X(g.west)) / 2, 0.01 + order * 0.002, (Z(g.south) + Z(g.north)) / 2); mesh.renderOrder = order + 1; mesh.visible = false; scene.add(mesh);
+  return {g, data, tex, mesh, run: -1};
+}
+function buildSwell(nestData) {
   if (!meta.swan) { $('lySwell').disabled = true; $('lySwell').parentElement.title = 'SWAN runs still processing'; return; }
-  const s = meta.swan, nx = s.nx, ny = s.ny;
+  const s = meta.swan;
   const uniq = k => [...new Set(s.runs.map(r => r[k]))].sort((a, b) => a < b ? -1 : 1);
   $('sDir').innerHTML = uniq('dir').map(v => `<option value="${v}">from ${v}°</option>`).join('');
   $('sTp').innerHTML = uniq('tp').map(v => `<option value="${v}">${v} s</option>`).join('');
   $('sTide').innerHTML = uniq('tide').map(v => `<option value="${v}">${v}</option>`).join('');
   $('sDir').value = s.runs.some(r => r.dir === 290) ? 290 : uniq('dir')[0]; $('sTp').value = s.runs.some(r => r.tp === 14) ? 14 : uniq('tp')[0];
-  swellTex = new THREE.DataTexture(new Uint8Array(nx * ny * 4), nx, ny, THREE.RGBAFormat); swellTex.magFilter = THREE.LinearFilter; swellTex.minFilter = THREE.LinearFilter;
-  swellMesh = new THREE.Mesh(new THREE.PlaneGeometry(X(s.east) - X(s.west), Z(s.south) - Z(s.north)), new THREE.MeshBasicMaterial({map: swellTex, transparent: true, depthWrite: false}));
-  swellMesh.rotation.x = -Math.PI / 2; swellMesh.position.set((X(s.east) + X(s.west)) / 2, 0.01, (Z(s.south) + Z(s.north)) / 2); swellMesh.visible = false; scene.add(swellMesh);
+  swellLayers = [swellLayer(s, swan, 0), ...(s.nests || []).map((n, i) => Object.assign(swellLayer(n, nestData[i], i + 1), {nest: n}))];
   pickRun();
+}
+// value at a point from the finest layer that has this run: {hs m, tp s, dir deg from, grid}
+function swellAt(r, lat, lon) {
+  for (let li = swellLayers.length - 1; li >= 0; li--) {
+    const L = swellLayers[li], g = L.g; if (L.nest && !L.nest.done[r]) continue;
+    if (lon < g.west || lon > g.east || lat < g.south || lat > g.north) continue;
+    const i = Math.round((lon - g.west) / (g.east - g.west) * (g.nx - 1)), j = Math.round((lat - g.south) / (g.north - g.south) * (g.ny - 1)), n = g.nx * g.ny, k = j * g.nx + i, base = r * 3 * n;
+    const h = L.data[base + k]; if (h === 255) return null;
+    const off = (L.data[base + n + k] << 24) >> 24;
+    return {hs: h * 0.02, tp: L.data[base + 2 * n + k] * 0.1, dir: (meta.swan.runs[r].dir + off * 2 + 360) % 360, fine: li > 0};
+  }
+  return null;
 }
 const SPOT_PTS = [['Middle Beach', 37.754, -122.516], ['Judah–Kirkham', 37.760, -122.517], ["Kelly's Cove", 37.772, -122.518], ['Baker Beach', 37.794, -122.488], ['Fort Point', 37.811, -122.479], ['Cronkite', 37.829, -122.545], ['Potato Patch', 37.805, -122.565]];
 const findRun = (d, t, tide) => meta.swan.runs.findIndex(r => r.dir === d && r.tp === t && r.tide === tide && r.current);
-const hsAt = (r, lat, lon) => { const s = meta.swan, i = Math.round((lon - s.west) / (s.east - s.west) * (s.nx - 1)), j = Math.round((lat - s.south) / (s.north - s.south) * (s.ny - 1)), h = swan[r * 3 * s.nx * s.ny + j * s.nx + i]; return h === 255 ? null : h * 0.02; };
+const hsAt = (r, lat, lon) => { const v = swellAt(r, lat, lon); return v ? v.hs : null; };
+let curRun = -1;
 function pickRun() {
   const d = +$('sDir').value, t = +$('sTp').value, tide = $('sTide').value, r = findRun(d, t, tide);
   if (r < 0) { $('spotHs').innerHTML = '<tr><td>This combination is still computing.</td></tr>'; return; }
@@ -234,11 +262,49 @@ function pickRun() {
   const other = findRun(d, t, tide === 'ebb' ? 'flood' : 'ebb'), oname = tide === 'ebb' ? 'flood' : 'ebb';
   $('spotHs').innerHTML = '<tr><td><b>Swell height (Hs) in 5–15 m depth</b></td><td><b>' + tide + '</b></td><td><b>vs ' + oname + '</b></td></tr>' + SPOT_PTS.map(([n, la, lo]) => { const a = hsAt(r, la, lo), b = other < 0 ? null : hsAt(other, la, lo); const diff = a != null && b != null ? a - b : null; return `<tr><td>${n}</td><td>${a == null ? '–' : (a * 3.281).toFixed(1) + ' ft'}</td><td class="${diff > 0.05 ? 'up' : diff < -0.05 ? 'dn' : ''}">${diff == null ? '–' : (diff > 0 ? '+' : '') + (diff * 3.281).toFixed(1) + ' ft'}</td></tr>`; }).join('');
 }
-function setRun(r) {
-  const s = meta.swan, n = s.nx * s.ny, base = r * 3 * n, d = swellTex.image.data;
-  for (let k = 0; k < n; k++) { const h = swan[base + k]; if (h === 255) { d[4*k+3] = 0; continue; } const c = ramp(HS, h * 0.02 * 3.281); d[4*k] = c.r * 255; d[4*k+1] = c.g * 255; d[4*k+2] = c.b * 255; d[4*k+3] = 215; }
-  swellTex.needsUpdate = true;
+function paint(L, r, hideNests) {
+  const g = L.g, nx = g.nx, ny = g.ny, n = nx * ny, base = r * 3 * n, d = L.tex.image.data, D = L.data;
+  const dLon = (g.east - g.west) / (nx - 1), dLat = (g.north - g.south) / (ny - 1);
+  const band = new Int8Array(n);
+  for (let k = 0; k < n; k++) band[k] = D[base + k] === 255 ? -1 : bandOf(D[base + k] * 0.02 * 3.281);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const k = j * nx + i, b = band[k];
+    let hidden = b < 0;
+    if (!hidden && hideNests) { const lon = g.west + i * dLon, lat = g.south + j * dLat; hidden = hideNests.some(N => lon > N.west && lon < N.east && lat > N.south && lat < N.north); }
+    if (hidden) { d[4*k+3] = 0; continue; }
+    // thin dark line where the band changes, so the steps read as contours
+    const edge = (i + 1 < nx && band[k + 1] >= 0 && band[k + 1] !== b) || (j + 1 < ny && band[k + nx] >= 0 && band[k + nx] !== b);
+    const c = HSC[b], f = edge ? 0.45 : 1;
+    d[4*k] = c.r * 255 * f; d[4*k+1] = c.g * 255 * f; d[4*k+2] = c.b * 255 * f; d[4*k+3] = 235;
+  }
+  L.tex.needsUpdate = true;
 }
+function setRun(r) {
+  curRun = r;
+  const nests = swellLayers.slice(1).filter(L => L.nest.done[r]).map(L => L.nest);
+  swellLayers.forEach((L, li) => {
+    const on = li === 0 || L.nest.done[r];
+    L.active = on; L.mesh.visible = on && $('lySwell').checked;
+    if (on) paint(L, r, li === 0 ? nests : null);
+  });
+}
+// hover / tap readout
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.01), hit = new THREE.Vector3();
+function readout(ev) {
+  const tip = $('tip');
+  if (!$('lySwell').checked || curRun < 0 || ev.target !== renderer.domElement) { tip.hidden = true; return; }
+  mouse.set(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mouse, camera);
+  if (!ray.ray.intersectPlane(ground, hit)) { tip.hidden = true; return; }
+  const lon = hit.x / KX + LON0, lat = -hit.z / KY + LAT0, v = swellAt(curRun, lat, lon);
+  if (!v) { tip.hidden = true; return; }
+  const ft = v.hs * 3.281, cmp = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(v.dir / 22.5) % 16];
+  tip.innerHTML = `<b>${ft.toFixed(1)} ft</b> swell (Hs)<br>${v.tp.toFixed(1)} s from ${Math.round(v.dir)}° ${cmp}<br><span style="opacity:.7">${v.fine ? '25 m' : '150 m'} grid</span>`;
+  tip.hidden = false;
+  const x = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8), y = Math.max(8, ev.clientY - tip.offsetHeight - 10);
+  tip.style.transform = `translate(${x}px,${y}px)`;
+}
+addEventListener('pointermove', readout);
+addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') readout(e); });
 
 // ---- tide clock ----
 let hour = 0, playing = true;
@@ -278,7 +344,7 @@ $('play').onclick = () => { playing = !playing; $('play').textContent = playing 
 $('t').oninput = e => { hour = +e.target.value; updateClock(); };
 $('ex').oninput = e => setExag(+e.target.value);
 $('lyCur').onchange = e => { pts.visible = e.target.checked; };
-$('lySwell').onchange = e => { if (swellMesh) swellMesh.visible = e.target.checked; $('swellBox').hidden = !e.target.checked; waterMat.opacity = e.target.checked ? 0 : 0.12; };
+$('lySwell').onchange = e => { swellLayers.forEach(L => L.mesh.visible = e.target.checked && L.active); $('swellBox').hidden = !e.target.checked; waterMat.opacity = e.target.checked ? 0 : 0.12; if (!e.target.checked) $('tip').hidden = true; };
 ['sDir', 'sTp', 'sTide'].forEach(id => $(id).onchange = pickRun);
 
 let last = performance.now();
@@ -292,10 +358,11 @@ function frame(now) {
 Promise.all([get('data/meta.json', 'json'), get('data/terrain.bin'), get('data/currents.bin')]).then(async ([m, t, c]) => {
   meta = m; terr = new Int16Array(t); cur = new Int8Array(c);
   const patchData = (await Promise.all((meta.patches || []).map(pm => get(`data/${pm.name}.bin`)))).map(b => new Int16Array(b));
-  if (meta.swan) swan = new Uint8Array(await get('data/swan.bin'));
+  let nestData = [];
+  if (meta.swan) { swan = new Uint8Array(await get('data/swan.bin')); nestData = (await Promise.all((meta.swan.nests || []).map(n => get(`data/swan_${n.name}.bin`)))).map(b => new Uint8Array(b)); }
   buildTerrain(patchData); buildCurrents();
   $('spots').innerHTML = SPOTS.map(([n], i) => `<button data-i="${i}">${n}</button>`).join('') + '<button data-i="-1">Whole Bay</button>';
-  $('spots').onclick = e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i; if (i < 0) { $('ex').value = 25; setExag(25); fly = {t0: performance.now(), fromT: controls.target.clone(), fromC: camera.position.clone(), toT: new THREE.Vector3(-3, -1, -1), toC: new THREE.Vector3(-9, 13, 17)}; } else flyTo(SPOTS[i][1], SPOTS[i][2]); }; buildSwell(); buildLabels(); updateClock();
+  $('spots').onclick = e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i; if (i < 0) { $('ex').value = 25; setExag(25); fly = {t0: performance.now(), fromT: controls.target.clone(), fromC: camera.position.clone(), toT: new THREE.Vector3(-3, -1, -1), toC: new THREE.Vector3(-9, 13, 17)}; } else flyTo(SPOTS[i][1], SPOTS[i][2]); }; buildSwell(nestData); buildLabels(); updateClock();
   $('load').hidden = true; requestAnimationFrame(frame);
 }).catch(e => { $('load').textContent = 'Could not load data: ' + e.message; });
 }
