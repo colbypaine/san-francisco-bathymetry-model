@@ -105,8 +105,10 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
 const $ = id => document.getElementById(id);
 const LAT0 = 37.775, KX = Math.cos(LAT0 * Math.PI / 180) * 111.32, KY = 110.95, LON0 = -122.55;
 const X = lon => (lon - LON0) * KX, Z = lat => -(lat - LAT0) * KY;
-const DEP = [[-110,'#0a2f55'],[-60,'#145f96'],[-35,'#2a8fc4'],[-20,'#49b8d6'],[-10,'#8fdbd8'],[-3,'#c9efdc'],[0,'#e3d9b5']];
-const LAND = [[0,'#cfc59a'],[60,'#9aa872'],[250,'#6f8253'],[500,'#8b8a6e'],[800,'#c9c3b4']];
+// natural colours, like a clear-day satellite image: deep navy to teal shallows, then sand, coastal scrub,
+// green oak/bay canyons and dry golden grass on the ridges. Saturated enough to read under the overlays.
+const DEP = [[-110,'#04213d'],[-60,'#083c66'],[-35,'#0d5788'],[-20,'#1673a6'],[-10,'#1f92b8'],[-5,'#2c9cb0'],[-1.5,'#5bb4ad'],[0,'#d9c48f']];
+const LAND = [[0,'#d9c48f'],[4,'#c7b47c'],[15,'#8f9160'],[60,'#56703a'],[180,'#43602f'],[320,'#6b7238'],[480,'#9a8a4e'],[800,'#a89a78']];
 // swell height bands in feet: each band its own colour, dark to bright as waves grow (reads on blue water, colour-blind safe)
 const HSB = [[2,'#3a2d8f','0–2'],[4,'#7a3aa8','2–4'],[6,'#b8418f','4–6'],[8,'#e2536a','6–8'],[10,'#f57f3f','8–10'],[12,'#fbb13c','10–12'],[15,'#f5e050','12–15'],[1e9,'#fffbe6','15+']];
 const bandOf = ft => { for (let i = 0; i < HSB.length; i++) if (ft < HSB[i][0]) return i; return HSB.length - 1; };
@@ -128,8 +130,8 @@ const camera = new THREE.PerspectiveCamera(45, 1, 0.005, 500);
 camera.position.set(-9, 13, 17);
 const controls = new THREE.OrbitControls(camera, renderer.domElement);
 controls.target.set(-3, -1, -1); controls.maxPolarAngle = Math.PI * 0.49; controls.enableDamping = true;
-scene.add(new THREE.HemisphereLight('#e6f4ff', '#2a3d4a', 0.95));
-const sun = new THREE.DirectionalLight('#ffffff', 1.1); sun.position.set(-40, 22, -25); scene.add(sun);
+scene.add(new THREE.HemisphereLight('#dceeff', '#1b2a22', 0.7));
+const sun = new THREE.DirectionalLight('#fff3df', 1.25); sun.position.set(-40, 22, -25); scene.add(sun);
 const resize = () => { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); };
 addEventListener('resize', resize); resize();
 
@@ -162,7 +164,7 @@ function buildTerrain(patchData) {
   gridMesh(m, terr, false);
   (meta.patches || []).forEach((pm, i) => gridMesh(pm, patchData[i], true));
   setExag(+$('ex').value);
-  waterMat = new THREE.MeshBasicMaterial({color: '#4fb3d9', transparent: true, opacity: 0.12, depthWrite: false});
+  waterMat = new THREE.MeshBasicMaterial({color: '#0e5f8f', transparent: true, opacity: 0.1, depthWrite: false});
   const w = new THREE.Mesh(new THREE.PlaneGeometry(X(m.east) - X(m.west), Z(m.south) - Z(m.north)), waterMat);
   w.rotation.x = -Math.PI / 2; w.position.set((X(m.east) + X(m.west)) / 2, 0.002, (Z(m.south) + Z(m.north)) / 2); scene.add(w);
 }
@@ -344,7 +346,7 @@ $('play').onclick = () => { playing = !playing; $('play').textContent = playing 
 $('t').oninput = e => { hour = +e.target.value; updateClock(); };
 $('ex').oninput = e => setExag(+e.target.value);
 $('lyCur').onchange = e => { pts.visible = e.target.checked; };
-$('lySwell').onchange = e => { swellLayers.forEach(L => L.mesh.visible = e.target.checked && L.active); $('swellBox').hidden = !e.target.checked; waterMat.opacity = e.target.checked ? 0 : 0.12; if (!e.target.checked) $('tip').hidden = true; };
+$('lySwell').onchange = e => { swellLayers.forEach(L => L.mesh.visible = e.target.checked && L.active); $('swellBox').hidden = !e.target.checked; waterMat.opacity = e.target.checked ? 0 : 0.1; if (!e.target.checked) $('tip').hidden = true; };
 ['sDir', 'sTp', 'sTide'].forEach(id => $(id).onchange = pickRun);
 
 let last = performance.now();

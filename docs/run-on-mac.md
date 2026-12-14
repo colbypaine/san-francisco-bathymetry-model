@@ -54,6 +54,26 @@ python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-n
 That full SWAN set is 3 x 5 x 6 = 90 runs, roughly 5 to 7 hours, plus about 2 hours for the nests: start it before bed.
 Runs that already finished are skipped, so you can stop and restart any time.
 
+## 3b. Ocean Beach sandbars (optional, improves the surf zone)
+
+```bash
+pip install "laspy[lazrs]" pyproj requests
+python -m data.ingest.fetch_sandbars discover        # lidar surveys over OB + USGS sonar surveys on ScienceBase
+```
+
+Lidar (NOAA Digital Coast, on AWS) only sees down to about 5 m in OB's murky surf, and the newest
+CUDEM already includes it, so it adds little. The bars that matter come from the USGS sonar surveys
+that `discover` lists. Download one of those (CSV/XYZ of x, y, z in NAVD88), then:
+
+```bash
+python -m data.ingest.fetch_sandbars xyz --name usgs_2024 --epsg 26910 path/to/survey.csv  # drop --epsg if lon/lat
+python -m bathy.apply_bars --processed data/processed --ids usgs_2024
+# re-run the Ocean Beach nest so the swell sees the new bars
+rm -rf runs/swan_nest/nest_ocean_beach
+PATH="$HOME/micromamba/envs/swan/bin:$PATH" python -m models.swan.run_nests --grids data/processed --regional runs/swan --out runs/swan_nest --nests nest_ocean_beach --jobs 8
+python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-nest runs/swan_nest --out web/public/data
+```
+
 ## 4. View it
 
 ```bash
