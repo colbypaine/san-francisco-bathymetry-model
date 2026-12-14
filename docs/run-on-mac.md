@@ -74,6 +74,24 @@ PATH="$HOME/micromamba/envs/swan/bin:$PATH" python -m models.swan.run_nests --gr
 python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-nest runs/swan_nest --out web/public/data
 ```
 
+## 3c. 5 m surf-zone wave model (FUNWAVE-TVD, about 40 min per case on 8 cores)
+
+```bash
+# one-time: compile FUNWAVE-TVD (open source, University of Delaware)
+micromamba create -y -n fw -c conda-forge gfortran openmpi-mpifort make
+git clone --depth 1 https://github.com/fengyanshi/FUNWAVE-TVD.git ~/funwave
+cd ~/funwave && micromamba run -n fw make COMPILER=gnu WORK_DIR=build && cd -   # serial make: -j breaks module order
+
+# set up and run one case (any regional run id), then pack it for the viewer
+python -m models.funwave.setup_spot --spot ocean_beach --run ebb_d290_t14_h3 --time 600 --procs 4 2 \
+  --grids data/processed --swan-nest runs/swan_nest --out runs/funwave
+cd runs/funwave/ocean_beach/ebb_d290_t14_h3 && mkdir -p output && \
+  micromamba run -n fw mpirun -np 8 ~/funwave/build/funwave--mpif90-parallel-single input.txt && cd -
+python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-nest runs/swan_nest --funwave runs/funwave --out web/public/data
+```
+
+`--hs-scale 0.6` turns the 10 ft scenario into a 6 ft day. Run apply_bars (3b) first to put real sandbars under it.
+
 ## 4. View it
 
 ```bash

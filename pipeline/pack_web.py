@@ -53,11 +53,57 @@ def encode_swan(f: pathlib.Path, offshore_dir: float) -> np.ndarray:
     return np.stack([h8, d8.view(np.uint8), t8])
 
 
+def pack_surf(fw_dir: pathlib.Path, out: pathlib.Path, frames: int = 60, stride: int = 2) -> list[dict]:
+    """FUNWAVE surf-zone runs -> surf_<spot>_<run>.bin for the viewer.
+
+    Layout: depth int16 (dm, + down, land < 0), Hsig uint8 (0.02 m, 255 = dry), then `frames` 1 s frames of
+    int8 (eta in 0.05 m units << 1 | breaking bit), all on the run's grid thinned by `stride` (5 m -> 10 m).
+    Breaking marks rising crests inside the saturated surf zone (Hs > 0.35 h)."""
+    res = []
+    for sj in sorted(fw_dir.glob("*/*/setup.json")):
+        rd = sj.parent
+        info = json.loads(sj.read_text())
+        etas = sorted((rd / "output").glob("eta_[0-9]*"))
+        hsf = sorted((rd / "output").glob("Hsig_*"))
+        if len(etas) < frames + 1 or not hsf:
+            continue
+        dep = np.loadtxt(rd / "depth.txt")
+        sl = (slice(None, None, stride), slice(None, None, stride))
+        hs = np.loadtxt(hsf[-1])
+        ev = [np.loadtxt(f) for f in etas[-(frames + 1):]]
+        E = np.array(ev)
+        dry = (dep[None] + E) < 0.05
+        rise = np.diff(E, axis=0)  # m per 1 s frame
+        # 1 s frames smear the breaking front, so mark breaking from the run's own wave statistics instead:
+        # the saturated surf zone (Hs > 0.35 x depth, Thornton & Guza-type) and, inside it, the rising crests.
+        zone = (dep > 0.2) & np.isfinite(hs) & (hs > 0.35 * np.maximum(dep, 0.2))
+        brk = zone[None] & (rise > 0.02) & (E[1:] > 0.05 * np.nan_to_num(hs)[None] + 0.05) & ~dry[1:]
+        q = np.clip(np.round(np.array(ev[1:]) / 0.05), -64, 63).astype(np.int16)
+        e8 = ((q << 1) | brk.astype(np.int16)).astype(np.int8)
+        e8[dry[1:]] = -128
+        d16 = np.clip(np.round(dep * 10), -32000, 32000).astype("<i2")[sl]
+        h8 = np.where((dep < 0.05) | ~np.isfinite(hs), 255, np.clip(np.round(hs / 0.02), 0, 254)).astype(np.uint8)[sl]
+        name = f"surf_{info['spot']}_{info['run']}"
+        with open(out / f"{name}.bin", "wb") as f:
+            f.write(d16.tobytes())
+            f.write(h8.tobytes())
+            f.write(np.ascontiguousarray(e8[(slice(None),) + sl]).tobytes())
+        ny, nx = d16.shape
+        dx = info["dx"] * stride
+        res.append(dict(name=name, spot=info["spot"], run=info["run"], nx=nx, ny=ny, dx=dx, frames=frames,
+                        west=info["west"], south=info["south"], east=info["west"] + (nx - 1) * dx / (111320.0 * np.cos(np.radians(info["lat0"]))),
+                        north=info["south"] + (ny - 1) * dx / 110950.0,
+                        hs=info["hs"], tp=info["tp"], dir_from=info["dir_from"], water_level=info["water_level"]))
+        print(f"surf {name}: {nx} x {ny} at {dx:.0f} m, {frames} frames, breaking cells/frame {brk.mean():.2%}")
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--processed", default="data/processed")
     ap.add_argument("--swan", default="runs/swan")
     ap.add_argument("--swan-nest", default="runs/swan_nest")
+    ap.add_argument("--funwave", default="runs/funwave")
     ap.add_argument("--out", default="web/public/data")
     a = ap.parse_args()
     p, out = pathlib.Path(a.processed), pathlib.Path(a.out)
@@ -117,6 +163,7 @@ def main() -> None:
             meta["swan"]["nests"].append(dict(name=nm["name"], west=nm["west"], east=nm["east"], south=nm["south"],
                                               north=nm["north"], nx=nm["nx"], ny=nm["ny"],
                                               done=[d.exists() for d in done]))
+    meta["surf"] = pack_surf(pathlib.Path(a.funwave), out)
     (out / "meta.json").write_text(json.dumps(meta))
     print(f"terrain {z.shape}, currents {uv.shape}, swan runs {len(runs)}, nests {[n['name'] for n in meta.get('swan', {}).get('nests', [])]} -> {out}")
 

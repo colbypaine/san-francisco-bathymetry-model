@@ -78,6 +78,8 @@ select{width:100%;font:14px Inter,sans-serif;color:var(--ink);background:#0b2233
   <h2>Layers</h2>
   <label class="chk"><input type="checkbox" id="lyCur" checked> Tidal currents (particles)</label>
   <label class="chk"><input type="checkbox" id="lySwell"> Swell height (SWAN)</label>
+  <label class="chk"><input type="checkbox" id="lySurf"> Breaking waves (5 m surf model)</label>
+  <p class="note" id="surfNote" hidden></p>
   <label class="chk"><input type="checkbox" id="lyLbl" checked> Spot and feature labels</label>
   <div id="swellBox" hidden>
     <div class="sel3"><select id="sDir" aria-label="Swell direction"></select><select id="sTp" aria-label="Swell period"></select><select id="sTide" aria-label="Tide"></select></div>
@@ -119,7 +121,7 @@ $('depLeg').innerHTML = css(DEP, 12) + css(LAND, 3);
 $('hsLeg').innerHTML = HSB.map(b => `<div><i style="background:${b[1]}"></i>${b[2]} ft</div>`).join('');
 
 const SPOTS = [
-  ['Middle Beach', 37.7542, -122.5100], ['Judah–Kirkham', 37.7604, -122.5106], ['Beach Chalet', 37.7695, -122.5112],
+  ['Fort Funston', 37.7135, -122.5030], ['Middle Beach', 37.7542, -122.5100], ['Judah–Kirkham', 37.7604, -122.5106], ['Beach Chalet', 37.7695, -122.5112],
   ["Kelly's Cove", 37.7727, -122.5122], ['Baker Beach', 37.7935, -122.4840], ['Fort Point', 37.8104, -122.4772], ['Cronkite', 37.8318, -122.5385]];
 const FEATS = [['SF Bar', 37.775, -122.62], ['Potato Patch', 37.805, -122.565], ['Main Ship Channel', 37.788, -122.585], ['Golden Gate', 37.8195, -122.4783], ['Alcatraz', 37.8267, -122.4230], ['Point Bonita', 37.8156, -122.5297]];
 
@@ -253,7 +255,7 @@ function swellAt(r, lat, lon) {
   }
   return null;
 }
-const SPOT_PTS = [['Middle Beach', 37.754, -122.516], ['Judah–Kirkham', 37.760, -122.517], ["Kelly's Cove", 37.772, -122.518], ['Baker Beach', 37.794, -122.488], ['Fort Point', 37.811, -122.479], ['Cronkite', 37.829, -122.545], ['Potato Patch', 37.805, -122.565]];
+const SPOT_PTS = [['Fort Funston', 37.7135, -122.507], ['Middle Beach', 37.754, -122.516], ['Judah–Kirkham', 37.760, -122.517], ["Kelly's Cove", 37.772, -122.518], ['Baker Beach', 37.794, -122.488], ['Fort Point', 37.811, -122.479], ['Cronkite', 37.829, -122.545], ['Potato Patch', 37.805, -122.565]];
 const findRun = (d, t, tide) => meta.swan.runs.findIndex(r => r.dir === d && r.tp === t && r.tide === tide && r.current);
 const hsAt = (r, lat, lon) => { const v = swellAt(r, lat, lon); return v ? v.hs : null; };
 let curRun = -1;
@@ -294,10 +296,15 @@ function setRun(r) {
 const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(), ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.01), hit = new THREE.Vector3();
 function readout(ev) {
   const tip = $('tip');
-  if (!$('lySwell').checked || curRun < 0 || ev.target !== renderer.domElement) { tip.hidden = true; return; }
+  if ((!$('lySwell').checked && !$('lySurf').checked) || ev.target !== renderer.domElement) { tip.hidden = true; return; }
   mouse.set(ev.clientX / innerWidth * 2 - 1, -(ev.clientY / innerHeight) * 2 + 1); ray.setFromCamera(mouse, camera);
   if (!ray.ray.intersectPlane(ground, hit)) { tip.hidden = true; return; }
-  const lon = hit.x / KX + LON0, lat = -hit.z / KY + LAT0, v = swellAt(curRun, lat, lon);
+  const lon = hit.x / KX + LON0, lat = -hit.z / KY + LAT0, sv = surfAt(lat, lon);
+  if (sv) {
+    tip.innerHTML = `<b>${(sv.hs * 3.281).toFixed(1)} ft</b> wave height (Hs)<br>${(sv.depth * 3.281).toFixed(0)} ft deep<br><span style="opacity:.7">5 m surf model</span>`;
+    tip.hidden = false; tip.style.transform = `translate(${Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8)}px,${Math.max(8, ev.clientY - tip.offsetHeight - 10)}px)`; return;
+  }
+  const v = $('lySwell').checked && curRun >= 0 ? swellAt(curRun, lat, lon) : null;
   if (!v) { tip.hidden = true; return; }
   const ft = v.hs * 3.281, cmp = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'][Math.round(v.dir / 22.5) % 16];
   tip.innerHTML = `<b>${ft.toFixed(1)} ft</b> swell (Hs)<br>${v.tp.toFixed(1)} s from ${Math.round(v.dir)}° ${cmp}<br><span style="opacity:.7">${v.fine ? '25 m' : '150 m'} grid</span>`;
@@ -307,6 +314,46 @@ function readout(ev) {
 }
 addEventListener('pointermove', readout);
 addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') readout(e); });
+
+// ---- surf zone: phase-resolving FUNWAVE run, 60 one-second frames looped ----
+let surf = null;
+const SURF_DEEP = new THREE.Color('#0b5a7c'), SURF_SHALLOW = new THREE.Color('#2aa3ad'), SURF_CREST = new THREE.Color('#bfe9e6'), FOAM = new THREE.Color('#ffffff');
+function buildSurf(m, buf) {
+  const nx = m.nx, ny = m.ny, n = nx * ny;
+  const dep = new Int16Array(buf, 0, n), hs = new Uint8Array(buf, 2 * n, n), eta = new Int8Array(buf, 3 * n, n * m.frames);
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; pos[3*k] = X(m.west + (m.east - m.west) * i / (nx - 1)); pos[3*k+2] = Z(m.south + (m.north - m.south) * j / (ny - 1)); }
+  const idx = new Uint32Array((nx - 1) * (ny - 1) * 6); let q = 0;
+  for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j*nx+i, b = a+1, c = a+nx, d = c+1; idx[q++]=a; idx[q++]=b; idx[q++]=c; idx[q++]=b; idx[q++]=d; idx[q++]=c; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({vertexColors: true, transparent: true, opacity: 0.93}));
+  mesh.visible = false; scene.add(mesh);
+  surf = {m, dep, hs, eta, geo, mesh, foam: new Float32Array(n), t: 0, lastF: -1};
+}
+function stepSurf(dt) {
+  if (!surf || !surf.mesh.visible) return;
+  const {m, dep, eta, geo, foam} = surf, n = m.nx * m.ny, e = +$('ex').value;
+  surf.t = (surf.t + dt) % (m.frames - 1);
+  const f0 = Math.floor(surf.t), w = surf.t - f0, A = f0 * n, B = (f0 + 1) * n, newF = f0 !== surf.lastF; surf.lastF = f0;
+  const p = geo.attributes.position.array, c = geo.attributes.color.array, tmp = new THREE.Color();
+  for (let k = 0; k < n; k++) {
+    const a = eta[A + k], b = eta[B + k], d = dep[k] * 0.1;
+    if (a === -128 || b === -128) { p[3*k+1] = (-d * 3) / 1000 - 0.003; foam[k] = 0; continue; }
+    const h = ((a >> 1) * (1 - w) + (b >> 1) * w) * 0.05;
+    if (newF && (a & 1)) foam[k] = 1;
+    foam[k] *= Math.pow(0.55, dt);
+    p[3*k+1] = h * e * 1.5 / 1000;
+    tmp.copy(SURF_DEEP).lerp(SURF_SHALLOW, Math.min(1, Math.max(0, (12 - d) / 10))).lerp(SURF_CREST, Math.min(1, Math.max(0, h / 1.5)) * 0.6).lerp(FOAM, Math.min(1, foam[k] * 1.3));
+    c[3*k] = tmp.r; c[3*k+1] = tmp.g; c[3*k+2] = tmp.b;
+  }
+  geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true; geo.computeVertexNormals();
+}
+function surfAt(lat, lon) {
+  if (!surf || !surf.mesh.visible) return null;
+  const m = surf.m; if (lon < m.west || lon > m.east || lat < m.south || lat > m.north) return null;
+  const i = Math.round((lon - m.west) / (m.east - m.west) * (m.nx - 1)), j = Math.round((lat - m.south) / (m.north - m.south) * (m.ny - 1)), h = surf.hs[j * m.nx + i];
+  return h === 255 ? null : {hs: h * 0.02, depth: surf.dep[j * m.nx + i] * 0.1};
+}
 
 // ---- tide clock ----
 let hour = 0, playing = true;
@@ -348,12 +395,17 @@ $('ex').oninput = e => setExag(+e.target.value);
 $('lyCur').onchange = e => { pts.visible = e.target.checked; };
 $('lySwell').onchange = e => { swellLayers.forEach(L => L.mesh.visible = e.target.checked && L.active); $('swellBox').hidden = !e.target.checked; waterMat.opacity = e.target.checked ? 0 : 0.1; if (!e.target.checked) $('tip').hidden = true; };
 ['sDir', 'sTp', 'sTide'].forEach(id => $(id).onchange = pickRun);
+$('lySurf').onchange = e => {
+  if (!surf) return; surf.mesh.visible = e.target.checked; $('surfNote').hidden = !e.target.checked; if (!e.target.checked) $('tip').hidden = true;
+  if (e.target.checked) { const m = surf.m, [tide, d, t] = m.run.split('_'); $('surfNote').textContent = `Ocean Beach, Sloat to Kelly's: ${Math.round(m.hs * 3.281)} ft ${m.tp.toFixed(0)} s swell from ${Math.round(m.dir_from)}° on the ${tide}, a minute of real time on repeat. White is breaking. Seafloor is the ~10 m survey, so no current sandbars yet.`; const k = SPOTS.findIndex(s => s[0] === 'Judah–Kirkham'); flyTo(SPOTS[k][1], SPOTS[k][2]); }
+};
 
 let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (playing) { hour += dt / 4; if (hour > meta.currents.nt - 1) hour = 0; updateClock(); }
   if (pts.visible) stepCurrents(dt);
+  stepSurf(dt);
   stepFly(now); controls.update(); renderer.render(scene, camera); placeLabels(); requestAnimationFrame(frame);
 }
 
@@ -363,6 +415,7 @@ Promise.all([get('data/meta.json', 'json'), get('data/terrain.bin'), get('data/c
   let nestData = [];
   if (meta.swan) { swan = new Uint8Array(await get('data/swan.bin')); nestData = (await Promise.all((meta.swan.nests || []).map(n => get(`data/swan_${n.name}.bin`)))).map(b => new Uint8Array(b)); }
   buildTerrain(patchData); buildCurrents();
+  if ((meta.surf || []).length) buildSurf(meta.surf[0], await get(`data/${meta.surf[0].name}.bin`)); else { $('lySurf').disabled = true; $('lySurf').parentElement.title = 'Surf model still running'; }
   $('spots').innerHTML = SPOTS.map(([n], i) => `<button data-i="${i}">${n}</button>`).join('') + '<button data-i="-1">Whole Bay</button>';
   $('spots').onclick = e => { const b = e.target.closest('button'); if (!b) return; const i = +b.dataset.i; if (i < 0) { $('ex').value = 25; setExag(25); fly = {t0: performance.now(), fromT: controls.target.clone(), fromC: camera.position.clone(), toT: new THREE.Vector3(-3, -1, -1), toC: new THREE.Vector3(-9, 13, 17)}; } else flyTo(SPOTS[i][1], SPOTS[i][2]); }; buildSwell(nestData); buildLabels(); updateClock();
   $('load').hidden = true; requestAnimationFrame(frame);
