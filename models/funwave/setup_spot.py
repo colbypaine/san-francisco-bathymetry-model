@@ -11,8 +11,8 @@ the west (x = 0) side. The irregular wavemaker (WK_IRR, TMA spectrum) sits in ~1
 western edge; Hs, peak period, mean direction and spread are read from the SWAN nest along that line.
 Sponges absorb waves on the west, north and south edges. Water level comes from the same SFBOFS hour.
 
-Bathymetry: the CUDEM 1/3" (~10 m) close-up grid (grid_coast_<spot>), bilinear to the run's 5 m cells.
-That's as fine as the survey data, and today's sandbars only appear once bathy/apply_bars.py has run.
+Bathymetry: the native 3 m CUDEM averaged to ~5 m (grid_surf_*), bilinear to the run's cells. Today's
+sandbars only appear once bathy/apply_bars.py has run.
 """
 from __future__ import annotations
 
@@ -24,18 +24,21 @@ import pathlib
 import numpy as np
 
 SPOTS = {
-    # Middle Beach (Ortega/Moraga) up through Judah, Beach Chalet and Kelly's Cove
-    "ocean_beach": dict(grid="coast_ocean_beach", nest="nest_ocean_beach", label="Ocean Beach, Sloat to Kelly's",
-                        west=-122.535, east=-122.503, south=37.748, north=37.779),
-    # Sloat south past Fort Funston; north edge meets the ocean_beach domain
+    # Ocean Beach and Funston face a nearly straight shore, so they run alongshore-periodic (no side sponges to
+    # drain the directional spread); the bathymetry is blended to the mean profile over the last 300 m.
+    "ocean_beach": dict(grid="surf_ocean_beach", nest="nest_ocean_beach", label="Ocean Beach, Sloat to Kelly's",
+                        west=-122.535, east=-122.503, south=37.748, north=37.779, periodic=True),
     "funston": dict(grid="surf_funston", nest="nest_funston", label="Sloat to Fort Funston",
-                    west=-122.535, east=-122.494, south=37.700, north=37.748),
-    # Land's End to Fort Point on the south side, Point Bonita and Cronkite on the north; the wavemaker line
-    # crosses the Potato Patch, so it is driven by the regional SWAN run. 10 m here (deep channel = small time
-    # step); --dx 5 for the full-detail run on the Mac.
-    # The swell takes ~11 min to cross 8 km to Fort Point: run 1300 s with --steady 750.
-    "gate": dict(grid="surf_gate", nest=None, label="Golden Gate, Land's End to Cronkite", dx=10.0,
-                 west=-122.565, east=-122.468, south=37.776, north=37.845, sponge_east=300.0),
+                    west=-122.535, east=-122.494, south=37.700, north=37.748, periodic=True),
+    # The Gate as three small domains, each started ~1-3 km from its spots by the 25 m SWAN nest, so the surf
+    # model only carries waves the last stretch. Depth is capped at 40 m (the 14 s swell barely feels deeper
+    # water, and the 100 m channel would otherwise force a tiny time step).
+    "baker": dict(grid="surf_gate", nest="nest_gate", label="Land's End to Baker Beach", depth_cap=40.0,
+                  west=-122.520, east=-122.478, south=37.776, north=37.812, sponge_east=200.0),
+    "fort_point": dict(grid="surf_gate", nest="nest_gate", label="Fort Point", depth_cap=40.0,
+                       west=-122.497, east=-122.466, south=37.800, north=37.823, sponge_east=200.0),
+    "bonita_cronkite": dict(grid="surf_gate", nest="nest_cronkite", label="Point Bonita to Cronkite", depth_cap=40.0,
+                            west=-122.565, east=-122.525, south=37.808, north=37.845),
 }
 SPONGE = 200.0
 
@@ -61,7 +64,7 @@ def main() -> None:
     ap.add_argument("--dx", type=float, default=None, help="grid spacing m (default: the spot's, 5 m)")
     ap.add_argument("--out", default="runs/funwave")
     ap.add_argument("--hs-scale", type=float, default=1.0, help="scale offshore Hs, e.g. 0.6 for a 6 ft day")
-    ap.add_argument("--time", type=float, default=900.0, help="simulated seconds")
+    ap.add_argument("--time", type=float, default=None, help="simulated seconds (default: crossing time + 300 s)")
     ap.add_argument("--steady", type=float, default=None, help="start of wave statistics, s (default time/3); "
                     "set past the swell's travel time across the domain")
     ap.add_argument("--procs", type=int, nargs=2, default=[2, 2], help="PX PY (MPI tiles)")
@@ -93,15 +96,25 @@ def main() -> None:
     wl = float(np.nanmean(bilinear(cm, cur["zeta"][frame], LON[:, :5], LAT[:, :5])))
     depth = wl - z  # FUNWAVE: depth positive down from still water; land negative
 
-    # wavemaker: westernmost column (inside the sponge's lee) that is at least 12 m deep everywhere
-    deep = depth[:, :].min(axis=0)
-    i_wk = int(np.argmax((x > SPONGE + 40) & (deep < 1e9)))
-    for i in range(int((SPONGE + 40) // DX), M // 2):
-        if depth[:, i].min() > 12.0:
-            i_wk = i
-            break
+    if sp.get("depth_cap"):
+        depth = np.where(depth > sp["depth_cap"], sp["depth_cap"], depth)
+    if sp.get("periodic"):  # blend the last 300 m at the north and south edges to the alongshore-mean profile
+        prof = np.median(depth, axis=0)
+        w = np.clip(np.minimum(y, y[-1] - y) / 300.0, 0, 1)[:, None]
+        depth = w * depth + (1 - w) * prof[None, :]
+
+    # wavemaker just past the west sponge; the strip around it is flattened to one depth (FUNWAVE's internal
+    # wavemaker assumes constant depth along its line), tapering back to the real seafloor over 400 m
+    i_wk = int(round((SPONGE + 40) / DX))
     xc_wk = float(x[i_wk])
-    dep_wk = float(np.median(depth[:, i_wk]))
+    wet = depth[:, i_wk] > 1.0
+    dep_wk = float(np.median(depth[wet, i_wk]))
+    t = np.clip((x - (xc_wk + 150.0)) / 400.0, 0, 1)[None, :]
+    flat = np.where(depth > 1.0, dep_wk, depth)  # keep any land as land
+    depth = t * depth + (1 - t) * flat
+    if a.time is None:  # long enough for the swell to cross the domain, then 5 min of statistics
+        a.steady = a.steady or round((Lx - xc_wk) / 9.0 + 60.0, -1)
+        a.time = a.steady + 300.0
 
     if sp["nest"]:
         nm = json.loads((g / f"grid_{sp['nest']}.json").read_text())
@@ -152,7 +165,7 @@ Hmo = {hs:.3f}
 GammaTMA = 3.3
 ThetaPeak = {theta:.2f}
 Sigma_Theta = {spread:.1f}
-PERIODIC = F
+PERIODIC = {"T" if sp.get("periodic") else "F"}
 DIFFUSION_SPONGE = F
 FRICTION_SPONGE = T
 DIRECT_SPONGE = T
@@ -160,8 +173,8 @@ Csp = 0.0
 CDsponge = 1.0
 Sponge_west_width = {SPONGE}
 Sponge_east_width = {sp.get("sponge_east", 0.0)}
-Sponge_south_width = {SPONGE}
-Sponge_north_width = {SPONGE}
+Sponge_south_width = {0.0 if sp.get("periodic") else SPONGE}
+Sponge_north_width = {0.0 if sp.get("periodic") else SPONGE}
 Cd = 0.0025
 CFL = 0.4
 FroudeCap = 1.0

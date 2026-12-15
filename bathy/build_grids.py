@@ -31,6 +31,7 @@ GRIDS = {
     "coast_cronkite": dict(west=-122.556, east=-122.528, south=37.822, north=37.840, res=1 / 10800),
     "coast_funston": dict(west=-122.522, east=-122.495, south=37.695, north=37.730, res=1 / 10800),
     # ~5 m (1/6 arc-second) grids from the native 3 m CUDEM for the phase-resolving surf model (models/funwave)
+    "surf_ocean_beach": dict(west=-122.537, east=-122.500, south=37.746, north=37.781, res=1 / 21600),
     "surf_funston": dict(west=-122.537, east=-122.492, south=37.698, north=37.750, res=1 / 21600),
     "surf_gate": dict(west=-122.567, east=-122.466, south=37.774, north=37.847, res=1 / 21600),
     # ~25 m nested SWAN grids at the spots, driven by the regional SWAN runs (models/swan/run_nests.py)
