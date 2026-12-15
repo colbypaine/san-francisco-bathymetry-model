@@ -90,6 +90,15 @@ cd runs/funwave/ocean_beach/ebb_d290_t14_h3 && mkdir -p output && \
 python -m pipeline.pack_web --processed data/processed --swan runs/swan --swan-nest runs/swan_nest --funwave runs/funwave --out web/public/data
 ```
 
+Long domains (the Gate) run in restartable segments, so sleep or a restart doesn't lose the run:
+
+```bash
+python -m models.funwave.setup_spot --spot gate --run ebb_d290_t14_h3 --time 1300 --steady 750 --procs 4 2 \
+  --grids data/processed --regional runs/swan --out runs/funwave          # add --dx 5 for full detail (~4x longer)
+micromamba run -n fw python -m models.funwave.run_segments runs/funwave/gate/ebb_d290_t14_h3 \
+  --ends 375 750 1300 --exe ~/funwave/build/funwave--mpif90-parallel-single --np 8
+```
+
 `--hs-scale 0.6` turns the 10 ft scenario into a 6 ft day. Run apply_bars (3b) first to put real sandbars under it.
 
 ## 4. View it
