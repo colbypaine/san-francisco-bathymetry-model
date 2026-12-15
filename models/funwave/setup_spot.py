@@ -33,6 +33,7 @@ SPOTS = {
     # Land's End to Fort Point on the south side, Point Bonita and Cronkite on the north; the wavemaker line
     # crosses the Potato Patch, so it is driven by the regional SWAN run. 10 m here (deep channel = small time
     # step); --dx 5 for the full-detail run on the Mac.
+    # The swell takes ~11 min to cross 8 km to Fort Point: run 1300 s with --steady 750.
     "gate": dict(grid="surf_gate", nest=None, label="Golden Gate, Land's End to Cronkite", dx=10.0,
                  west=-122.565, east=-122.468, south=37.776, north=37.845, sponge_east=300.0),
 }
@@ -61,6 +62,8 @@ def main() -> None:
     ap.add_argument("--out", default="runs/funwave")
     ap.add_argument("--hs-scale", type=float, default=1.0, help="scale offshore Hs, e.g. 0.6 for a 6 ft day")
     ap.add_argument("--time", type=float, default=900.0, help="simulated seconds")
+    ap.add_argument("--steady", type=float, default=None, help="start of wave statistics, s (default time/3); "
+                    "set past the swell's travel time across the domain")
     ap.add_argument("--procs", type=int, nargs=2, default=[2, 2], help="PX PY (MPI tiles)")
     a = ap.parse_args()
 
@@ -166,8 +169,8 @@ MinDepth = 0.05
 VISCOSITY_BREAKING = T
 Cbrk1 = 0.65
 Cbrk2 = 0.35
-T_INTV_mean = {a.time / 2:.1f}
-STEADY_TIME = {a.time / 3:.1f}
+T_INTV_mean = {a.time - (a.steady or a.time / 3):.1f}
+STEADY_TIME = {(a.steady or a.time / 3):.1f}
 NumberStations = 0
 DEPTH_OUT = T
 ETA = T
