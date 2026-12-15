@@ -59,8 +59,14 @@ def pack_surf(fw_dir: pathlib.Path, out: pathlib.Path, frames: int = 60, stride:
     Layout: depth int16 (dm, + down, land < 0), Hsig uint8 (0.02 m, 255 = dry), then `frames` 1 s frames of
     int8 (eta in 0.05 m units << 1 | breaking bit), all on the run's grid thinned by `stride`, gzipped (the viewer inflates it).
     Breaking marks rising crests inside the saturated surf zone (Hs > 0.35 h)."""
+    from models.funwave.setup_spot import SPONGE, SPOTS
+
     res = []
-    for sj in sorted(fw_dir.glob("*/*/setup.json")):
+    order = list(SPOTS)
+    shown_before = []  # (lon, lat) boxes-with-masks of domains already packed, which win where they overlap
+    setups = sorted(fw_dir.glob("*/*/setup.json"), key=lambda f: order.index(f.parent.parent.name)
+                    if f.parent.parent.name in order else 99)
+    for sj in setups:
         rd = sj.parent
         info = json.loads(sj.read_text())
         etas = sorted((rd / "output").glob("eta_[0-9]*"))
@@ -78,9 +84,33 @@ def pack_surf(fw_dir: pathlib.Path, out: pathlib.Path, frames: int = 60, stride:
         # the saturated surf zone (Hs > 0.35 x depth, Thornton & Guza-type) and, inside it, the rising crests.
         zone = (dep > 0.2) & np.isfinite(hs) & (hs > 0.35 * np.maximum(dep, 0.2))
         brk = zone[None] & (rise > 0.02) & (E[1:] > 0.05 * np.nan_to_num(hs)[None] + 0.05) & ~dry[1:]
-        q = np.clip(np.round(np.array(ev[1:]) / 0.05), -64, 63).astype(np.int16)
+        # hide the model's own machinery (sponges, the flattened wavemaker strip) and any cells an earlier
+        # domain already shows, so overlapping domains don't fight in the viewer
+        ny0, nx0 = dep.shape
+        x = np.arange(nx0) * info["dx"]
+        yy = np.arange(ny0) * info["dx"]
+        sp = SPOTS.get(info["spot"], {})
+        hide = np.zeros(dep.shape, bool)
+        hide[:, x < info["xc_wk"] + 550.0] = True
+        if sp.get("sponge_east"):
+            hide[:, x > x[-1] - sp["sponge_east"]] = True
+        if not sp.get("periodic"):
+            hide[(yy < SPONGE) | (yy > yy[-1] - SPONGE), :] = True
+        mx = 111320.0 * np.cos(np.radians(info["lat0"]))
+        LON = info["west"] + x[None, :] / mx + 0 * yy[:, None]
+        LAT = info["south"] + yy[:, None] / 110950.0 + 0 * x[None, :]
+        for (bw, be, bs, bn, bshown, bnx, bny) in shown_before:
+            inside = (LON > bw) & (LON < be) & (LAT > bs) & (LAT < bn)
+            if inside.any():
+                ii = np.clip(np.round((LON - bw) / (be - bw) * (bnx - 1)).astype(int), 0, bnx - 1)
+                jj = np.clip(np.round((LAT - bs) / (bn - bs) * (bny - 1)).astype(int), 0, bny - 1)
+                hide |= inside & bshown[jj, ii]
+        shown_before.append((info["west"], info["west"] + x[-1] / mx, info["south"], info["south"] + yy[-1] / 110950.0,
+                             ~hide & (dep > 0.05), nx0, ny0))
+        q = np.clip(np.round(np.array(ev[1:]) / 0.05), -63, 63).astype(np.int16)
         e8 = ((q << 1) | brk.astype(np.int16)).astype(np.int8)
-        e8[dry[1:]] = -128
+        e8[dry[1:] | hide[None]] = -128
+        hs = np.where(hide, np.nan, hs)
         d16 = np.clip(np.round(dep * 10), -32000, 32000).astype("<i2")[sl]
         h8 = np.where((dep < 0.05) | ~np.isfinite(hs), 255, np.clip(np.round(hs / 0.02), 0, 254)).astype(np.uint8)[sl]
         name = f"surf_{info['spot']}_{info['run']}"

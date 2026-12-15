@@ -104,13 +104,15 @@ def main() -> None:
         depth = w * depth + (1 - w) * prof[None, :]
 
     # wavemaker just past the west sponge; the strip around it is flattened to one depth (FUNWAVE's internal
-    # wavemaker assumes constant depth along its line), tapering back to the real seafloor over 400 m
+    # wavemaker assumes constant depth along its line; deeper water is lifted to it), tapering back to the real seafloor over 400 m
     i_wk = int(round((SPONGE + 40) / DX))
     xc_wk = float(x[i_wk])
     wet = depth[:, i_wk] > 1.0
     dep_wk = float(np.median(depth[wet, i_wk]))
     t = np.clip((x - (xc_wk + 150.0)) / 400.0, 0, 1)[None, :]
-    flat = np.where(depth > 1.0, dep_wk, depth)  # keep any land as land
+    # only deeper water is flattened down to dep_wk; shallower water and land stay put, so no walls appear
+    # next to the shore (those blow the model up)
+    flat = np.minimum(depth, dep_wk)
     depth = t * depth + (1 - t) * flat
     if a.time is None:  # long enough for the swell to cross the domain, then 5 min of statistics
         a.steady = a.steady or round((Lx - xc_wk) / 9.0 + 60.0, -1)
