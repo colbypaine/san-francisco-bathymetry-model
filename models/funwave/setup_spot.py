@@ -25,10 +25,17 @@ import numpy as np
 
 SPOTS = {
     # Middle Beach (Ortega/Moraga) up through Judah, Beach Chalet and Kelly's Cove
-    "ocean_beach": dict(grid="coast_ocean_beach", nest="nest_ocean_beach",
+    "ocean_beach": dict(grid="coast_ocean_beach", nest="nest_ocean_beach", label="Ocean Beach, Sloat to Kelly's",
                         west=-122.535, east=-122.503, south=37.748, north=37.779),
+    # Sloat south past Fort Funston; north edge meets the ocean_beach domain
+    "funston": dict(grid="surf_funston", nest="nest_funston", label="Sloat to Fort Funston",
+                    west=-122.535, east=-122.494, south=37.700, north=37.748),
+    # Land's End to Fort Point on the south side, Point Bonita and Cronkite on the north; the wavemaker line
+    # crosses the Potato Patch, so it is driven by the regional SWAN run. 10 m here (deep channel = small time
+    # step); --dx 5 for the full-detail run on the Mac.
+    "gate": dict(grid="surf_gate", nest=None, label="Golden Gate, Land's End to Cronkite", dx=10.0,
+                 west=-122.565, east=-122.468, south=37.776, north=37.845, sponge_east=300.0),
 }
-DX = 5.0
 SPONGE = 200.0
 
 
@@ -49,6 +56,8 @@ def main() -> None:
     ap.add_argument("--run", default="ebb_d290_t14_h3")
     ap.add_argument("--grids", default="data/processed")
     ap.add_argument("--swan-nest", default="runs/swan_nest")
+    ap.add_argument("--regional", default="runs/swan", help="regional SWAN runs, for spots without a nest")
+    ap.add_argument("--dx", type=float, default=None, help="grid spacing m (default: the spot's, 5 m)")
     ap.add_argument("--out", default="runs/funwave")
     ap.add_argument("--hs-scale", type=float, default=1.0, help="scale offshore Hs, e.g. 0.6 for a 6 ft day")
     ap.add_argument("--time", type=float, default=900.0, help="simulated seconds")
@@ -56,6 +65,7 @@ def main() -> None:
     a = ap.parse_args()
 
     sp = SPOTS[a.spot]
+    DX = a.dx or sp.get("dx", 5.0)
     g = pathlib.Path(a.grids)
     lat0 = 0.5 * (sp["south"] + sp["north"])
     mx = 111320.0 * math.cos(math.radians(lat0))
@@ -86,12 +96,19 @@ def main() -> None:
     for i in range(int((SPONGE + 40) // DX), M // 2):
         if depth[:, i].min() > 12.0:
             i_wk = i
+            break
     xc_wk = float(x[i_wk])
     dep_wk = float(np.median(depth[:, i_wk]))
 
-    nm = json.loads((g / f"grid_{sp['nest']}.json").read_text())
-    sw = loadmat(pathlib.Path(a.swan_nest) / sp["nest"] / a.run / "out.mat")
-    line_lon, line_lat = LON[:, i_wk], LAT[:, i_wk]
+    if sp["nest"]:
+        nm = json.loads((g / f"grid_{sp['nest']}.json").read_text())
+        sw = loadmat(pathlib.Path(a.swan_nest) / sp["nest"] / a.run / "out.mat")
+    else:
+        nm = json.loads((g / "grid_swan_regional.json").read_text())
+        sw = loadmat(pathlib.Path(a.regional) / a.run / "out.mat")
+    # sample inside the SWAN grid (the spot domain can poke past a nest edge; take the nearest edge value)
+    line_lon = np.clip(LON[:, i_wk], nm["west"], nm["east"])
+    line_lat = np.clip(LAT[:, i_wk], nm["south"], nm["north"])
     def at(k):
         v = np.where(sw[k] < -900, np.nan, sw[k])
         return bilinear(nm, v, line_lon[None, :], line_lat[None, :])[0]
@@ -139,7 +156,7 @@ DIRECT_SPONGE = T
 Csp = 0.0
 CDsponge = 1.0
 Sponge_west_width = {SPONGE}
-Sponge_east_width = 0.0
+Sponge_east_width = {sp.get("sponge_east", 0.0)}
 Sponge_south_width = {SPONGE}
 Sponge_north_width = {SPONGE}
 Cd = 0.0025
@@ -163,7 +180,7 @@ ETAmean = T
 WaveHeight = T
 """
     (rd / "input.txt").write_text(inp)
-    info = dict(spot=a.spot, run=a.run, M=M, N=N, dx=DX, west=sp["west"], south=sp["south"], east=float(lon[-1]),
+    info = dict(spot=a.spot, label=sp["label"], run=a.run, M=M, N=N, dx=DX, west=sp["west"], south=sp["south"], east=float(lon[-1]),
                 north=float(lat[-1]), lat0=lat0, water_level=wl, hs=hs, tp=tp, dir_from=dfrom, theta=theta,
                 spread=spread, xc_wk=xc_wk, dep_wk=dep_wk, total_time=a.time)
     (rd / "setup.json").write_text(json.dumps(info, indent=2))

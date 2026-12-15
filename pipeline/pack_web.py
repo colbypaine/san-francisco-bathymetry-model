@@ -53,11 +53,11 @@ def encode_swan(f: pathlib.Path, offshore_dir: float) -> np.ndarray:
     return np.stack([h8, d8.view(np.uint8), t8])
 
 
-def pack_surf(fw_dir: pathlib.Path, out: pathlib.Path, frames: int = 60, stride: int = 2) -> list[dict]:
+def pack_surf(fw_dir: pathlib.Path, out: pathlib.Path, frames: int = 60, stride: int = 1) -> list[dict]:
     """FUNWAVE surf-zone runs -> surf_<spot>_<run>.bin for the viewer.
 
     Layout: depth int16 (dm, + down, land < 0), Hsig uint8 (0.02 m, 255 = dry), then `frames` 1 s frames of
-    int8 (eta in 0.05 m units << 1 | breaking bit), all on the run's grid thinned by `stride` (5 m -> 10 m).
+    int8 (eta in 0.05 m units << 1 | breaking bit), all on the run's grid thinned by `stride`, gzipped (the viewer inflates it).
     Breaking marks rising crests inside the saturated surf zone (Hs > 0.35 h)."""
     res = []
     for sj in sorted(fw_dir.glob("*/*/setup.json")):
@@ -84,13 +84,16 @@ def pack_surf(fw_dir: pathlib.Path, out: pathlib.Path, frames: int = 60, stride:
         d16 = np.clip(np.round(dep * 10), -32000, 32000).astype("<i2")[sl]
         h8 = np.where((dep < 0.05) | ~np.isfinite(hs), 255, np.clip(np.round(hs / 0.02), 0, 254)).astype(np.uint8)[sl]
         name = f"surf_{info['spot']}_{info['run']}"
-        with open(out / f"{name}.bin", "wb") as f:
+        import gzip
+
+        (out / f"{name}.bin").unlink(missing_ok=True)
+        with gzip.open(out / f"{name}.bin.gz", "wb", compresslevel=6) as f:
             f.write(d16.tobytes())
             f.write(h8.tobytes())
             f.write(np.ascontiguousarray(e8[(slice(None),) + sl]).tobytes())
         ny, nx = d16.shape
         dx = info["dx"] * stride
-        res.append(dict(name=name, spot=info["spot"], run=info["run"], nx=nx, ny=ny, dx=dx, frames=frames,
+        res.append(dict(name=name, spot=info["spot"], label=info.get("label", info["spot"]), run=info["run"], nx=nx, ny=ny, dx=dx, frames=frames,
                         west=info["west"], south=info["south"], east=info["west"] + (nx - 1) * dx / (111320.0 * np.cos(np.radians(info["lat0"]))),
                         north=info["south"] + (ny - 1) * dx / 110950.0,
                         hs=info["hs"], tp=info["tp"], dir_from=info["dir_from"], water_level=info["water_level"]))
