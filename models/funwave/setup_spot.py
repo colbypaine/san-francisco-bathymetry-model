@@ -26,6 +26,8 @@ import numpy as np
 SPOTS = {
     # Ocean Beach and Funston face a nearly straight shore, so they run alongshore-periodic (no side sponges to
     # drain the directional spread); the bathymetry is blended to the mean profile over the last 300 m.
+    "lobos": dict(grid="surf_lobos", nest="nest_ocean_beach", label="Kelly's Cove, Seal Rocks and Point Lobos", depth_cap=40.0,
+                  west=-122.540, east=-122.500, south=37.769, north=37.792),
     "ocean_beach": dict(grid="surf_ocean_beach", nest="nest_ocean_beach", label="Ocean Beach, Sloat to Kelly's",
                         west=-122.535, east=-122.503, south=37.748, north=37.779, periodic=True),
     "funston": dict(grid="surf_funston", nest="nest_funston", label="Sloat to Fort Funston",
@@ -39,6 +41,8 @@ SPOTS = {
                        west=-122.497, east=-122.466, south=37.800, north=37.823, sponge_east=200.0),
     "bonita_cronkite": dict(grid="surf_gate", nest="nest_cronkite", label="Point Bonita to Cronkite", depth_cap=40.0,
                             west=-122.565, east=-122.525, south=37.808, north=37.845),
+    "marin_gate": dict(grid="surf_gate", nest="nest_cronkite", label="Point Bonita to Lime Point", depth_cap=40.0,
+                       west=-122.540, east=-122.472, south=37.812, north=37.830, sponge_east=200.0),
 }
 SPONGE = 200.0
 
