@@ -10,3 +10,4 @@ runs/
 *.zarr/
 node_modules/
 web/dist/
+web/public/data/*.b64.txt

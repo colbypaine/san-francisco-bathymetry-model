@@ -32,6 +32,10 @@ spots:
     name: Fort Point
     approx: [37.8106, -122.4771]
     notes: diffraction into the Gate, ebb opposing swell; finest grid
+  fort_funston:
+    name: Fort Funston
+    approx: [37.7135, -122.5030]
+    notes: south end of the Ocean Beach strand below the cliffs; fully exposed to W and SW swell, steep beach, own 25 m nest (nest_funston)
   cronkite:
     name: Cronkite (Rodeo Beach)
     approx: [37.8318, -122.5383]

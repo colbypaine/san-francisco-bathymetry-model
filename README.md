@@ -39,7 +39,13 @@ Heavy physics runs offline, the browser blends the stored results live:
 7. `pipeline/` packs results into Zarr and fits per-spot emulators.
 8. `web/` is the Vite + React + Three.js (WebGPU) app.
 
+## Live preview
+
+[SF Bay Seafloor viewer](https://claude.ai/artifact/XHaT2187GxzcNa2TDXP6RM): real NOAA topobathy, real NOAA SFBOFS tidal currents, and SWAN swell runs across the SF Bar.
+
 ## Getting started (macOS, Apple Silicon)
+
+Full step-by-step commands: [docs/run-on-mac.md](docs/run-on-mac.md). Short version:
 
 ```bash
 # Python side
@@ -55,7 +61,8 @@ Raw data is never committed; `data/sources.yaml` records exactly what was fetche
 
 ## Status
 
-Phase 0: repo scaffold and data ingest. See the plan for phases and validation gates.
+- Done: data ingest from NOAA open data on AWS, merged seafloor grids, SFBOFS currents, SWAN regional runs, 3D Bay viewer.
+- Next: full SWAN scenario set on the M4, finer 25 m grids in front of each spot, surf-zone wave runs.
 
 ## License
 
