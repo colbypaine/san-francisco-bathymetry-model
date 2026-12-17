@@ -41,8 +41,8 @@ SPOTS = {
                        west=-122.497, east=-122.466, south=37.800, north=37.823, sponge_east=200.0),
     "bonita_cronkite": dict(grid="surf_gate", nest="nest_cronkite", label="Point Bonita to Cronkite", depth_cap=40.0,
                             west=-122.565, east=-122.525, south=37.808, north=37.845),
-    "marin_gate": dict(grid="surf_gate", nest="nest_cronkite", label="Point Bonita to Lime Point", depth_cap=40.0,
-                       west=-122.540, east=-122.472, south=37.812, north=37.830, sponge_east=200.0),
+    "marin_gate": dict(grid="surf_gate", nest="nest_gate", label="Point Bonita to Lime Point", depth_cap=40.0,
+                       west=-122.527, east=-122.472, south=37.796, north=37.832, sponge_east=200.0),
 }
 SPONGE = 200.0
 
@@ -188,7 +188,7 @@ MinDepth = 0.05
 VISCOSITY_BREAKING = T
 Cbrk1 = 0.65
 Cbrk2 = 0.35
-T_INTV_mean = {a.time - (a.steady or a.time / 3):.1f}
+T_INTV_mean = {a.time - (a.steady or a.time / 3) - 5:.1f}
 STEADY_TIME = {(a.steady or a.time / 3):.1f}
 NumberStations = 0
 DEPTH_OUT = T
