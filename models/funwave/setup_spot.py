@@ -113,6 +113,21 @@ def main() -> None:
     xc_wk = float(x[i_wk])
     wet = depth[:, i_wk] > 1.0
     dep_wk = float(np.median(depth[wet, i_wk]))
+    # keep the wave source off reefs and coves along the line: shallow water under a strong oblique source
+    # blows the model up, so limit it (Yc_WK, Ywidth_WK) to the longest stretch near dep_wk
+    deep = depth[:, i_wk] >= 0.8 * dep_wk
+    yc_wk, yw_wk = 0.0, None
+    if deep.sum() < wet.sum():
+        best, run0 = (0, 0), None
+        for j, ok in enumerate(np.append(deep, False)):
+            if ok and run0 is None:
+                run0 = j
+            elif not ok and run0 is not None:
+                if j - run0 > best[1] - best[0]:
+                    best = (run0, j)
+                run0 = None
+        lo, hi = best[0] * DX, (best[1] - 1) * DX
+        yc_wk, yw_wk = (lo + hi) / 2.0, max(hi - lo - 300.0, 300.0)
     t = np.clip((x - (xc_wk + 150.0)) / 400.0, 0, 1)[None, :]
     # only deeper water is flattened down to dep_wk; shallower water and land stay put, so no walls appear
     # next to the shore (those blow the model up)
@@ -163,7 +178,8 @@ DY = {DX}
 WAVEMAKER = WK_IRR
 DEP_WK = {dep_wk:.2f}
 Xc_WK = {xc_wk:.1f}
-Yc_WK = 0.0
+Yc_WK = {yc_wk:.1f}
+{'' if yw_wk is None else f'Ywidth_WK = {yw_wk:.1f}'}
 FreqPeak = {1 / tp:.5f}
 FreqMin = {max(0.03, 0.5 / tp):.4f}
 FreqMax = {min(0.35, 2.5 / tp):.4f}
